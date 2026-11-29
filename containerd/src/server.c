@@ -666,6 +666,19 @@ static const char *handle_exec(struct request *q)
 	return NULL;
 }
 
+/* A shell on Android itself, as adb shell gives it (su takes it to root): the Terminal offers it to the PC's
+ * administrators. */
+static const char *handle_android_shell(struct request *q)
+{
+	int rows = 0, cols = 0, pty = -1, pid = 0;
+	if (read_terminal_size(q, &rows, &cols))
+		return fail(q, "bad_request", "rows and cols go from 1 to 1000");
+	if (q->s->ops->android_shell(q->s->env, rows, cols, &pty, &pid, q->message, sizeof q->message))
+		return "exec_failed";
+	send_exec_reply(q, pid, pty);
+	return NULL;
+}
+
 static const char *handle_resize(struct request *q)
 {
 	int rows = 0, cols = 0;
@@ -814,6 +827,7 @@ static const struct {
 	{ "version", handle_version }, { "list", handle_list },	    { "create", handle_create }, { "start", handle_start },
 	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
+	{ "android_shell", handle_android_shell },
 };
 
 static const char *dispatch(struct request *q)

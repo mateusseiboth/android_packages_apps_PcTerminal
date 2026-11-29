@@ -55,11 +55,20 @@ data class TerminalUi(
     val usage: Map<String, Usage> = emptyMap(),
     val error: ContainerError? = null,
     val busy: Set<String> = emptySet(),
+    /** The PC's administrators get a shell on Android itself. */
+    val canOpenAndroidShell: Boolean = false,
 )
+
+/** The tab of the Android shell: no container can have this name (they are lower case). */
+const val ANDROID_SHELL = "Android"
 
 /** The containers, the open shells and the install, for one window. */
 class TerminalViewModel(application: Application) : AndroidViewModel(application) {
-    private val state = MutableStateFlow(TerminalUi())
+    private val state = MutableStateFlow(
+        TerminalUi(canOpenAndroidShell = runCatching {
+            application.getSystemService(UserManager::class.java)?.isAdminUser == true
+        }.getOrDefault(false))
+    )
     val ui: StateFlow<TerminalUi> = state
     private val installer = Installer(application.cacheDir)
     private var lastSize = DEFAULT_ROWS to DEFAULT_COLS
@@ -135,6 +144,18 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** A shell on Android itself, as adb shell gives it: su takes it to root. */
+    fun openAndroidShell() {
+        if (!state.value.canOpenAndroidShell) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val (rows, cols) = lastSize
+            when (val result = DaemonConnection.withClient { it.openAndroidShell(rows, cols) }) {
+                is DaemonResult.Ok -> addTab(TerminalTab(ANDROID_SHELL, false, result.value.pty, rows, cols, ::sendResize))
+                is DaemonResult.Failed -> state.update { it.copy(error = result.error) }
+            }
+        }
+    }
+
     /**
      * The Wayland compositor serves the container's graphical apps. It starts on its own at login only once
      * the person opened a Linux app (apps of a new user stay stopped until then), so a shell starts it too.
@@ -169,6 +190,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     /** A new shell in the container of the tab in front, or the picker when there is none. */
     fun openNewTab() {
         val current = state.value.tabs.current ?: return show(Page.PICKER)
+        if (current.container == ANDROID_SHELL) return openAndroidShell()
         openShell(current.container, current.isRoot)
     }
 

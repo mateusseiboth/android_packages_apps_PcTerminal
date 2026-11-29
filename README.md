@@ -24,6 +24,9 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   `SHA256SUMS`, and pc-containerd extracts it. The shell opens when it is done.
 - **Manage containers**: open a terminal (as the person's account or as root), start, stop, rename (stopped
   only) and delete. While the page is open it shows each running container's memory, CPU, processes and disk.
+- **Android shell** (the PC's administrators only): a shell on Android itself, as `adb shell` gives it: the
+  `shell` user with adbd's groups, so `su` takes it to root on a userdebug build. For a PC without a network
+  or a second computer for adb, and for apps such as Termux that do not run in the desktop's Android user.
 - Keys: Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown and Ctrl+PageUp switch tabs,
   Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+Shift+A select all, Shift+PageUp/PageDown or the mouse wheel
   scroll back. Dead keys (ABNT2 accents) compose.
@@ -187,7 +190,7 @@ The app runs as `android.uid.system` (platform signed, privileged) because pc-co
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
-`create`, `start`, `stop`, `delete`, `rename`, `exec`, `resize`, `apps`, `icon`, `stats`, progress events, fds by
+`create`, `start`, `stop`, `delete`, `rename`, `exec`, `android_shell`, `resize`, `apps`, `icon`, `stats`, progress events, fds by
 `SCM_RIGHTS`, error codes. Change it only together with `containerd/src/server.c`, `ContainerClient.kt` and this
 README.
 

@@ -55,6 +55,9 @@ struct sys_ops {
 	int (*chown_at)(void *ctx, int dirfd, const char *name, unsigned uid, unsigned gid);
 	int (*set_window_size)(int fd, int rows, int cols);
 	void (*sleep_ms)(int ms);
+	/* A shell on Android itself as the shell user, the one adb shell gives (su takes it to root): *pty is
+	 * the master, *pid its pid. */
+	int (*android_shell)(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap);
 };
 
 const struct sys_env *linux_sys_env(void);

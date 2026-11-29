@@ -49,6 +49,12 @@ class ContainerClient<F>(private val transport: Transport<F>) {
         }
     }
 
+    /** A shell on Android itself as the shell user, as adb shell gives it; su takes it to root. */
+    fun openAndroidShell(rows: Int, cols: Int): DaemonResult<Shell<F>> =
+        request(mapOf("cmd" to "android_shell", "rows" to rows, "cols" to cols)) { reply ->
+            Shell(reply.long("pid") ?: 0, transport.takeFd() ?: throw IOException("no pty"))
+        }
+
     fun resize(pty: F, rows: Int, cols: Int): DaemonResult<Unit> =
         request(mapOf("cmd" to "resize", "rows" to rows, "cols" to cols), fd = pty) { }
 

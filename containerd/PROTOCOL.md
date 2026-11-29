@@ -149,6 +149,24 @@ it. Closing the pty master hangs up the terminal (SIGHUP to its session).
 Errors: `not_found`, `start_failed`, `bad_user`, `exec_failed` (the command could not be run; `message`
 says why, e.g. `No such file or directory`).
 
+### `android_shell`
+
+A shell on Android itself, outside every container, as `adb shell` gives it: `/system/bin/sh` as the
+`shell` user (2000) with adbd's supplementary groups, in SELinux's `shell` domain, so `su` takes it to root on
+a userdebug build. Nothing runs as root directly.
+
+`{"id":9,"cmd":"android_shell","rows":40,"cols":120}` -> `{"id":9,"ok":true,"pid":4321,"fd":true}` + the pty
+master fd
+
+- `rows`/`cols` (optional, default 24x80): the terminal's size.
+- The pty comes from the host's devpts; `pid` is the host pid. The environment is the daemon's (init's
+  `PATH`, `BOOTCLASSPATH` and the rest, which `am`, `pm` and `cmd` need) plus `HOME=/data/local/tmp`,
+  `TERM=xterm-256color` and `USER=shell`; the shell starts in `/data/local/tmp`.
+- The peer check is the daemon's own (root and the system app); the Terminal offers it only to the PC's
+  administrators.
+
+Errors: `bad_request` (size out of range), `exec_failed` (`message` says why).
+
 ### `resize`
 
 `{"id":8,"cmd":"resize","rows":40,"cols":120}` + the pty master fd -> `{"id":8,"ok":true}`

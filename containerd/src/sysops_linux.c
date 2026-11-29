@@ -620,6 +620,115 @@ static int linux_exec_in(const struct sys_env *env, const struct exec_spec *spec
 	return failed ? -1 : 0;
 }
 
+/* ---- the Android shell ---------------------------------------------------------------- */
+
+/* What adb shell gives: the shell user (2000) with adbd's groups (adb, log, input, inet, Bluetooth,
+ * storage, network stats, readproc, uhid), in SELinux's shell domain, so su takes it to root on a
+ * userdebug build. The environment is the daemon's, from init: PATH, BOOTCLASSPATH and the rest, which am,
+ * pm and cmd need. */
+#define SHELL_PROGRAM "/system/bin/sh"
+#define SHELL_HOME "/data/local/tmp"
+#define AID_SHELL 2000
+static const gid_t SHELL_GROUPS[] = { 1004, 1007, 1011, 1015, 1028, 1078, 1079, 3001, 3002, 3003, 3006, 3009, 3011 };
+
+static void enter_shell_user(int status)
+{
+	int attr = open("/proc/thread-self/attr/exec", O_WRONLY | O_CLOEXEC);
+	if (attr >= 0) {
+		/* Refused without SELinux or without the policy: the shell still runs, in the daemon's domain. */
+		if (write(attr, "u:r:shell:s0", 12) < 0)
+			errno = 0;
+		close(attr);
+	}
+	if (setgroups(sizeof SHELL_GROUPS / sizeof *SHELL_GROUPS, SHELL_GROUPS) && geteuid() == 0)
+		fail_exit(status, "setgroups", 127);
+	if (geteuid() == 0 && (setresgid(AID_SHELL, AID_SHELL, AID_SHELL) || setresuid(AID_SHELL, AID_SHELL, AID_SHELL)))
+		fail_exit(status, "setuid", 127);
+}
+
+static void run_android_shell(int slave, int status)
+{
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	signal(SIGPIPE, SIG_DFL);
+	signal(SIGCHLD, SIG_DFL);
+	setsid();
+	ioctl(slave, TIOCSCTTY, 0);
+	for (int fd = 0; fd < 3; fd++)
+		dup2(slave, fd);
+	syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC);
+	enter_shell_user(status);
+	if (chdir(SHELL_HOME) && chdir("/"))
+		errno = 0;
+	setenv("HOME", SHELL_HOME, 1);
+	setenv("TERM", "xterm-256color", 1);
+	setenv("USER", "shell", 1);
+	char *argv[] = { "sh", NULL };
+	execv(SHELL_PROGRAM, argv);
+	report_error(status, SHELL_PROGRAM);
+	_exit(127);
+}
+
+/* The shell's parent leaves right away, so the shell is init's child and never a zombie of this process. */
+static void run_shell_parent(int slave, int status, int report)
+{
+	pid_t pid = fork();
+	if (pid == 0)
+		run_android_shell(slave, status);
+	write_all(report, &pid, sizeof pid);
+	_exit(0);
+}
+
+static int open_host_pty(const struct sys_env *env, int rows, int cols, int *slave)
+{
+	char path[PATH_MAX];
+	snprintf(path, sizeof path, "%s/ptmx", env->dev);
+	int master = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+	int unlock = 0;
+	struct winsize ws = { (unsigned short)rows, (unsigned short)cols, 0, 0 };
+	if (master < 0 || ioctl(master, TIOCSPTLCK, &unlock) || ioctl(master, TIOCSWINSZ, &ws))
+		return master >= 0 ? (close(master), -1) : -1;
+	*slave = ioctl(master, TIOCGPTPEER, O_RDWR | O_NOCTTY | O_CLOEXEC);
+	if (*slave < 0) {
+		close(master);
+		return -1;
+	}
+	/* The terminal belongs to the shell user, as adbd leaves it. */
+	if (geteuid() == 0 && fchown(*slave, AID_SHELL, AID_SHELL))
+		errno = 0;
+	return master;
+}
+
+static int linux_android_shell(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap)
+{
+	int status[2], report[2], slave = -1;
+	*pty = open_host_pty(env, rows, cols, &slave);
+	if (*pty < 0 || pipe2(status, O_CLOEXEC) || pipe2(report, O_CLOEXEC)) {
+		snprintf(error, cap, "pty: %s", strerror(errno));
+		if (*pty >= 0)
+			close(*pty), close(slave), *pty = -1;
+		return -1;
+	}
+	pid_t child = fork();
+	if (child == 0)
+		run_shell_parent(slave, status[1], report[1]);
+	close(status[1]), close(report[1]), close(slave);
+	pid_t shell = -1;
+	int failed = child < 0 || read_all(report[0], &shell, sizeof shell);
+	if (child > 0)
+		waitpid(child, NULL, 0);
+	/* Empty once the shell's exec closed the pipe; an error message otherwise. */
+	ssize_t n = read(status[0], error, cap - 1);
+	close(status[0]), close(report[0]);
+	error[n > 0 ? n : 0] = 0;
+	failed = failed || n > 0;
+	*pid = failed ? -1 : shell;
+	if (failed)
+		close(*pty), *pty = -1;
+	return failed ? -1 : 0;
+}
+
 /* ---- the rest ------------------------------------------------------------------------- */
 
 /* Only one real process: as root, kill(-1) signals every process on the machine, kill(0) the caller's
@@ -666,13 +775,13 @@ const struct sys_env *linux_sys_env(void)
 const struct sys_ops *linux_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, linux_chown_at,
-					    linux_set_window_size, linux_sleep_ms };
+					    linux_set_window_size, linux_sleep_ms, linux_android_shell };
 	return &ops;
 }
 
 const struct sys_ops *linux_rootless_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, keep_owner,
-					    linux_set_window_size, linux_sleep_ms };
+					    linux_set_window_size, linux_sleep_ms, linux_android_shell };
 	return &ops;
 }

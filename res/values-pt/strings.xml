@@ -10,6 +10,7 @@
     <string name="action_delete">Excluir</string>
     <string name="action_install">Instalar uma distribuição</string>
     <string name="action_manage">Gerenciar contêineres</string>
+    <string name="action_android_shell">Shell do Android</string>
     <string name="action_new_tab">Nova aba</string>
     <string name="action_close_tab">Fechar aba</string>
     <string name="action_cancel">Cancelar</string>

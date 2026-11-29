@@ -136,8 +136,18 @@ static inline int fake_set_window_size(int fd, int rows, int cols)
 
 static inline void fake_sleep_ms(int ms) { (void)ms; }
 
+static inline int fake_android_shell(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap)
+{
+	(void)env, (void)error, (void)cap;
+	fake.rows = rows;
+	fake.cols = cols;
+	*pty = -1;
+	*pid = 4242;
+	return 0;
+}
+
 static const struct sys_ops fake_ops = { fake_start_init, fake_exec_in, fake_send_signal, fake_chown_at,
-					 fake_set_window_size, fake_sleep_ms };
+					 fake_set_window_size, fake_sleep_ms, fake_android_shell };
 
 static inline void fake_setup(void)
 {
