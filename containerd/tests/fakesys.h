@@ -26,6 +26,7 @@ static struct {
 	char exec_log[16][512]; /* every exec's argv, joined by spaces */
 	unsigned last_gid;
 	int last_init_pid;
+	int media_attached, media_detached;
 } fake;
 
 static inline const char *fake_path(const char *rel)
@@ -136,6 +137,15 @@ static inline int fake_set_window_size(int fd, int rows, int cols)
 
 static inline void fake_sleep_ms(int ms) { (void)ms; }
 
+static inline int fake_sync_media(const struct sys_env *env, const struct media_spec *spec, const char *const *attach, int attach_count,
+				  const char *const *detach, int detach_count)
+{
+	(void)env, (void)spec, (void)attach, (void)detach;
+	fake.media_attached += attach_count;
+	fake.media_detached += detach_count;
+	return 0;
+}
+
 static inline int fake_android_shell(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap)
 {
 	(void)env, (void)error, (void)cap;
@@ -147,7 +157,7 @@ static inline int fake_android_shell(const struct sys_env *env, int rows, int co
 }
 
 static const struct sys_ops fake_ops = { fake_start_init, fake_exec_in, fake_send_signal, fake_chown_at,
-					 fake_set_window_size, fake_sleep_ms, fake_android_shell };
+					 fake_set_window_size, fake_sleep_ms, fake_android_shell, fake_sync_media };
 
 static inline void fake_setup(void)
 {
@@ -158,7 +168,7 @@ static inline void fake_setup(void)
 	for (int i = 0; i < 7; i++)
 		snprintf(fake_paths[i], sizeof fake_paths[i], "%s/%s", fake_root, RELS[i]);
 	fake_env = (struct sys_env){ fake_paths[0], fake_paths[1], fake_paths[2], fake_paths[3],
-				     fake_paths[4], fake_paths[5], fake_paths[6], 0, NULL };
+				     fake_paths[4], fake_paths[5], fake_paths[6], 0, NULL, NULL };
 	for (int i = 0; i < 6; i++)
 		mkdir(fake_paths[i], 0755);
 	fake_write(fake_paths[6], "com.android.providers.media.module 10161 0 /data/user/0/x platform:privapp 1023,1015\n");

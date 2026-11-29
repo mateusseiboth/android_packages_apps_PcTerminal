@@ -30,29 +30,14 @@
 #include "container_files.h"
 #include "ids.h"
 #include "inroot.h"
+#include "sys_compat.h"
 #include "sysops.h"
 #include "util.h"
 
-#ifndef SYS_pivot_root
-#define SYS_pivot_root 155
-#endif
-#ifndef SYS_open_tree
-#define SYS_open_tree 428
-#endif
-#ifndef SYS_move_mount
-#define SYS_move_mount 429
-#endif
-#ifndef SYS_mount_setattr
-#define SYS_mount_setattr 442
-#endif
-#ifndef SYS_close_range
-#define SYS_close_range 436
-#endif
 #ifndef TIOCGPTPEER
 #define TIOCGPTPEER _IO('T', 0x41)
 #endif
 
-#define AID_MEDIA_RW 1023u
 #define TTY_GID 5u
 #ifndef CLOSE_RANGE_CLOEXEC
 #define CLOSE_RANGE_CLOEXEC 4
@@ -102,9 +87,12 @@ static int write_proc_file(int pid, const char *leaf, const char *text)
 /* Maps container ids 0..65535 to the user's host range; a host trial maps only id 0, to itself. */
 static int write_id_maps(const struct sys_env *env, int pid, unsigned base)
 {
-	char uid_map[64], gid_map[64];
+	char uid_map[64], gid_map[96];
 	snprintf(uid_map, sizeof uid_map, "0 %u %u\n", env->is_rootless ? getuid() : base, env->is_rootless ? 1 : CONTAINER_ID_COUNT);
 	snprintf(gid_map, sizeof gid_map, "0 %u %u\n", env->is_rootless ? getgid() : base, env->is_rootless ? 1 : CONTAINER_ID_COUNT);
+	/* Host gid media_rw too, for external volumes that cannot be id-mapped (a plain bind). */
+	if (!env->is_rootless)
+		snprintf(gid_map + strlen(gid_map), sizeof gid_map - strlen(gid_map), "%u %u 1\n", CONTAINER_MEDIA_RW_GID, AID_MEDIA_RW);
 	if (env->is_rootless && write_proc_file(pid, "setgroups", "deny"))
 		return -1;
 	return write_proc_file(pid, "uid_map", uid_map) || write_proc_file(pid, "gid_map", gid_map) ? -1 : 0;
@@ -541,11 +529,15 @@ static void set_groups(const struct exec_spec *spec)
 		find_user_with_uid(text, spec->uid, name, sizeof name);
 	if (*name && !read_text_file("/etc/group", text, sizeof text))
 		n = find_member_gids(text, name, gids, 32);
-	gid_t list[33];
+	gid_t list[34];
 	list[0] = spec->gid;
 	for (int i = 0; i < n; i++)
 		list[i + 1] = gids[i];
-	if (setgroups((size_t)n + 1, list))
+	/* Reaches the external volumes that are bound as they are (README, "External storage"). */
+	size_t count = (size_t)n + 1;
+	if (!spec->is_rootless)
+		list[count++] = CONTAINER_MEDIA_RW_GID;
+	if (setgroups(count, list))
 		errno = 0; /* denied in host trials */
 }
 
@@ -768,20 +760,20 @@ static void linux_sleep_ms(int ms)
 const struct sys_env *linux_sys_env(void)
 {
 	static const struct sys_env env = { "/data/linux", "/data/media", "/data/misc/pc-wayland", "/sys/fs/cgroup",
-					    "/proc", "/dev", "/data/system/packages.list", 0, "/system_ext/pc-x11" };
+					    "/proc", "/dev", "/data/system/packages.list", 0, "/system_ext/pc-x11", "/mnt/media_rw" };
 	return &env;
 }
 
 const struct sys_ops *linux_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, linux_chown_at,
-					    linux_set_window_size, linux_sleep_ms, linux_android_shell };
+					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media };
 	return &ops;
 }
 
 const struct sys_ops *linux_rootless_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, keep_owner,
-					    linux_set_window_size, linux_sleep_ms, linux_android_shell };
+					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media };
 	return &ops;
 }

@@ -151,6 +151,7 @@ Container uid/gid `n` (0..65535) is host id `2000000000 + userId * 100000 + n`.
 | In the container | From the host | How |
 | --- | --- | --- |
 | `/home/<user>` | `/data/media/<userId>` | id-mapped mount: MediaProvider's uid and `media_rw` are the container user |
+| `/media/<name>` | `/mnt/media_rw/<name>` (vold's USB sticks and SD cards) | id-mapped clone of each volume, attached as drives come and go (see External storage) |
 | `/run/pc-wayland` | `/data/misc/pc-wayland/<userId>` | bind; `WAYLAND_DISPLAY=/run/pc-wayland/wayland-0` |
 | `/dev/dri` | `/dev/dri` | recursive bind (render nodes are 0666) |
 | `/dev/snd`, `/dev/fuse` | the same, when present | bind |
@@ -168,6 +169,46 @@ file system refuses, the folder is bound as is (see Limits).
 `/data/misc/pc-wayland/<userId>` belongs to the user's system uid (`userId * 100000 + 1000`, the uid the
 compositor connects as), mode 0711: the daemon makes it, and puts owner and mode right, as soon as that uid
 connects (the compositor starts at login, before any container) and at every container start. The compositor creates `wayland-0` in it with mode 0666, so the container's uids can connect.
+
+### External storage
+
+Every running container shows the drives Android sees under `/media/<name>`, read-write for the person's
+account. `<name>` is what vold names the mount (`/mnt/media_rw/<name>`): the file system UUID (`1234-ABCD`),
+or `public:<major>,<minor>` for a volume without one. The labels are not in the mount table, so they are not
+used. `/media` is an empty tmpfs of the container (a step of the mount plan, optional), so a distro's own
+`/media` is not touched.
+
+- **Ownership.** vold mounts vfat, exFAT and NTFS volumes as `root:media_rw` with mode 0770/0660 (`fmask=0007`).
+  Each one is cloned with `open_tree` and id-mapped (`mount_setattr(MOUNT_ATTR_IDMAP)`, the same
+  `make_idmap_userns` as the home) so that uid 0 and gid `media_rw` are the container user: the account owns
+  the files and can write them, and new files are `root:media_rw` on the drive, as vold's own mounts have them.
+  The kernel (7.x, `kernel/pc`) has `FS_ALLOW_IDMAP` in vfat, exfat, ext4 and ntfs3, all built in
+  (`pc.config`), so every file system vold mounts takes the id map. An ext4 drive keeps its own owners: only
+  files of root show as the account, the rest as `nobody`. Container root is not mapped, so it cannot write
+  (the same as in `/home`): use the account.
+- **Fallback.** When the kernel refuses the id map the volume is bound as it is, and access comes from the
+  group: host gid `media_rw` is mapped into every container's user namespace (as gid 65536, past the 65536
+  ids of the range) and `exec` makes it a supplementary group of the commands. The volumes' mode gives that
+  group read and write, so the account reaches them without owning the files. Containers started before this
+  change do not have the gid and need a restart.
+- **Plug and unplug without a restart.** Mount propagation cannot carry the id map: a mount that propagates
+  into a container is a new clone of the host's, without the id map, and would show as `root:media_rw` with
+  no access. Umount propagation does not reach a clone of the volume itself either (it goes to the copies of
+  the parent's mounts). So the daemon watches the mount table instead: a watcher process polls
+  `/proc/self/mountinfo` (it signals every change with `POLLPRI`) and, for each running container, compares
+  the volumes below `/mnt/media_rw` with the mounts below `/media` in `/proc/<init>/mountinfo`. New volumes
+  are cloned, id-mapped and attached from a child that entered the container's mount namespace with `setns`
+  (`move_mount` of the detached clone onto `/media/<name>`, made below the container's root with
+  `openat2(RESOLVE_IN_ROOT)`); gone ones are detached with `MNT_DETACH` and their folder removed. A container
+  start does the same sync once it is up. Syncs take `flock` on `/mnt/media_rw`, so a start and the watcher
+  do not repeat each other. It needs no change to Android's mount propagation: init makes `/` shared and
+  vold's mounts reach the daemon as they reach everything else.
+- **Unplug.** The clone is a mount of its own, private (nothing mounted below it in the container reaches vold),
+  so vold's `umount` of `/mnt/media_rw/<name>` never sees it as busy and is not blocked by programs in the
+  container. The watcher detaches the clone right after (lazily: files still open keep working until closed
+  and then the drive is let go). Between vold's unmount and the detach, which is milliseconds, the container
+  still holds the file system.
+- **Host trials** (`--rootless`, `--root`) have no external storage: no `/media`, no watcher.
 
 ### The app
 
@@ -234,8 +275,25 @@ the binary, the socket (`pc_containerd_socket`), `/data/linux` (`pc_linux_data_f
 `/data/misc/pc-wayland` (`pc_wayland_data_file`), and lets `system_app` connect. An enforcing build needs: mount
 permissions for proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and binds below `/data/linux` (AOSP's neverallows
 forbid most of them to a coredomain), `pivot_root`, `cap_userns` capabilities, `open_tree`/`mount_setattr` on
-`media_rw_data_file`, writes to `/sys/fs/cgroup`, and above all a domain of their own for the containers'
+`media_rw_data_file`, writes to `/sys/fs/cgroup`, the external volumes (below), and above all a domain of their own for the containers'
 programs (a transition on exec from `pc_linux_data_file`, outside `coredomain`), or a vendor-side helper.
+
+The external volumes (see External storage) add to the daemon's domain, with the labels as vold's mounts
+carry them (check `ls -Z /mnt/media_rw`; file systems without a `genfscon` label show as `unlabeled`):
+
+- `allow pc_containerd mnt_media_rw_file:dir { search getattr };` for `/mnt/media_rw` (`open`, `flock`).
+- `allow pc_containerd { vfat sdcardfs fuse unlabeled }:dir { search getattr mounton };` and
+  `allow pc_containerd { vfat sdcardfs fuse unlabeled }:filesystem { getattr unmount };` for `open_tree` and
+  the lazy detach of the clones, whichever types the volumes have.
+- `allow pc_containerd tmpfs:dir { search add_name remove_name write mounton };` for the container's `/media`
+  (`move_mount` onto it, the folders and their removal).
+- `allow pc_containerd self:cap_userns { sys_admin setgid setuid };` for the id-mapping user namespace and the
+  `setns` of the child, and read of `/proc/<init>/mountinfo` and `/proc/<init>/ns/mnt` of the container's
+  processes (`allow pc_containerd <the containers' domain>:process ptrace` and `dir`/`file` read of that
+  domain's proc entries), which `exec` already needs for the other namespaces.
+- With the containers in a domain of their own, `allow <that domain> { vfat sdcardfs fuse unlabeled }:{ dir file } { open read write create unlink rename getattr setattr ... }`
+  (the access to the files on the drives), and none of those types may be in the neverallows of `app_neverallows`
+  or `coredomain` for it.
 
 ## Kernel
 
@@ -250,6 +308,9 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
   check of the daemon against bionic's headers and the app's host typecheck have run.
 - **Root shells on the host trial only.** As a normal user only container root is mapped, so the person's
   account is exercised on the device only.
+- **External storage** is attached by a watcher process of the daemon (see External storage), written against
+  the kernel's sources and not yet run on a device: ownership of each file system, the detach on unplug and
+  the mount table of the daemon's namespace (whether vold's mounts reach it) are for a device to confirm.
 - **Storage without id-mapped mounts** (old kernel, a file system without support) is bound as is: its files
   show as `nobody` and the container user cannot write them.
 - **Name servers** are written at start; a network change while the container runs keeps the old ones until it

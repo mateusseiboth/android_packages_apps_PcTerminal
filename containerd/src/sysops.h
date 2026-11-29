@@ -19,6 +19,7 @@ struct sys_env {
 	 * daemon's own uid, and nothing needs root. */
 	int is_rootless;
 	const char *x11_bundle;    /* /system_ext/pc-x11: X11 and dbus for distros without them */
+	const char *external_root; /* /mnt/media_rw: where vold mounts USB sticks and SD cards; NULL: no external storage */
 };
 
 struct start_spec {
@@ -31,6 +32,12 @@ struct start_spec {
 	const struct mount_step *plan;
 	int plan_count;
 	const char *resolv_conf; /* text for /etc/resolv.conf, or NULL to leave it */
+};
+
+/* A running container whose external volumes are brought up to date (README, "External storage"). */
+struct media_spec {
+	int init_pid; /* host pid of the container's init */
+	unsigned id_base;
 };
 
 struct exec_spec {
@@ -58,12 +65,18 @@ struct sys_ops {
 	/* A shell on Android itself as the shell user, the one adb shell gives (su takes it to root): *pty is
 	 * the master, *pid its pid. */
 	int (*android_shell)(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap);
+	/* Attaches the volumes named in attach (vold's, below env->external_root) at /media/<name> of the
+	 * container and lazily detaches the ones named in detach. */
+	int (*sync_media)(const struct sys_env *env, const struct media_spec *spec, const char *const *attach, int attach_count,
+			  const char *const *detach, int detach_count);
 };
 
 const struct sys_env *linux_sys_env(void);
 const struct sys_ops *linux_sys_ops(void);
 /* Host trials: files keep the daemon user as owner. */
-const struct sys_ops *linux_rootless_sys_ops(void);/* A user namespace that only maps (inside -> outside), for id-mapped mounts. Its fd, or -1. */
+const struct sys_ops *linux_rootless_sys_ops(void);
+int linux_sync_media(const struct sys_env *env, const struct media_spec *spec, const char *const *attach, int attach_count,
+		     const char *const *detach, int detach_count);/* A user namespace that only maps (inside -> outside), for id-mapped mounts. Its fd, or -1. */
 int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside);
 
 /* Binds rootfs over itself with setuid allowed (sudo, su), as /data is nosuid. Run in a mount namespace

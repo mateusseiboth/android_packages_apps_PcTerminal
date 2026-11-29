@@ -17,6 +17,11 @@
 #define CONTAINER_ID_COUNT 65536u
 /* The person's account inside every container. */
 #define CONTAINER_USER_ID 1000u
+/* media_rw: the group of Android's storage (vold's external volumes, MediaProvider's files). */
+#define AID_MEDIA_RW 1023u
+/* Where host gid media_rw shows inside a container: the first id past its range, so it is only ever a
+ * supplementary group of the person's account (README, "External storage"). */
+#define CONTAINER_MEDIA_RW_GID CONTAINER_ID_COUNT
 
 /* Root, or the system app (android.uid.system) of any user: HSUM runs it as user 10 (uid 1001000). */
 int is_trusted_uid(unsigned uid);

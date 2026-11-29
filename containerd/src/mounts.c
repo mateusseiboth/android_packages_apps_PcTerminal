@@ -104,5 +104,12 @@ int build_mount_plan(const struct plan_input *in, struct mount_step *steps, int 
 	struct mount_step *home = add(&p, MOUNT_STORAGE, source, target);
 	if (home)
 		home->is_optional = 1;
+	/* Empty until sync_media attaches the volumes; optional, as a rootfs may keep a link at /media. */
+	struct mount_step *media = in->has_external ? add(&p, MOUNT_TMPFS, "tmpfs", "/media") : NULL;
+	if (media) {
+		media->is_optional = 1;
+		snprintf(media->options, sizeof media->options, "mode=755");
+		media->flags = MS_NOSUID | MS_NODEV;
+	}
 	return p.count > max ? -1 : p.count;
 }

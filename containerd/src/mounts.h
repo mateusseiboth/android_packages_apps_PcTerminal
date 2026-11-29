@@ -36,6 +36,7 @@ struct plan_input {
 	unsigned user_id;
 	const char *user;
 	const char *x11_bundle;   /* /system_ext/pc-x11, or NULL */
+	int has_external;         /* a /media for Android's external volumes (sync_media attaches them) */
 };
 
 /* The number of steps, or -1 when they do not fit in max. */
