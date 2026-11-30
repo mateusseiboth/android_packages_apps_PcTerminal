@@ -123,6 +123,9 @@ static void build_satellite(struct command *c, program_paths paths)
 	add_arg(c, ":0");
 }
 
+/* The tray icons of the container's apps (PcWayland's x11/pc-tray): it waits for the bus and the compositor. */
+static void build_tray(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+
 static void build_pipewire(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
 /* ---- PipeWire's Android sink ---------------------------------------------------------------- */
@@ -218,6 +221,7 @@ static const struct piece PIECES[] = {
 	  { "dbus-daemon" },
 	  { { { "dbus-daemon" }, build_dbus_daemon, 0 }, { { "dbus-daemon" }, build_bundle_dbus_daemon, 1 } },
 	  NULL, 0, NULL },
+	{ "tray", { "pc-tray" }, { { { "pc-tray" }, build_tray, 1 } }, NULL, 0, NULL },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
 	{ "x11",
 	  { "xwayland-satellite" },
