@@ -31,6 +31,10 @@
 #include "ids.h"
 #include "inroot.h"
 #include "sys_compat.h"
+
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #include "sysops.h"
 #include "util.h"
 
@@ -615,27 +619,63 @@ static int linux_exec_in(const struct sys_env *env, const struct exec_spec *spec
 /* ---- the Android shell ---------------------------------------------------------------- */
 
 /* What adb shell gives: the shell user (2000) with adbd's groups (adb, log, input, inet, Bluetooth,
- * storage, network stats, readproc, uhid), in SELinux's shell domain, so su takes it to root on a
- * userdebug build. The environment is the daemon's, from init: PATH, BOOTCLASSPATH and the rest, which am,
- * pm and cmd need. */
+ * storage, network stats, readproc, uhid), in SELinux's shell domain. With Rooted debugging on in
+ * Developer options (and a debuggable build) it is root in the su domain, as adb shell is after adb root:
+ * the image has no su and no adb client. The environment is the daemon's, from init: PATH,
+ * BOOTCLASSPATH and the rest, which am, pm and cmd need. */
 #define SHELL_PROGRAM "/system/bin/sh"
 #define SHELL_HOME "/data/local/tmp"
 #define AID_SHELL 2000
+#define ROOT_DEBUGGING_STATE "/data/adbroot/enabled"
 static const gid_t SHELL_GROUPS[] = { 1004, 1007, 1011, 1015, 1028, 1078, 1079, 3001, 3002, 3003, 3006, 3009, 3011 };
 
-static void enter_shell_user(int status)
+/* Rooted debugging's own state, which only its root service (adb_root) writes, and not
+ * service.adb.root: adbd sets that only for an adb root from another computer, and the shell user can
+ * set it too. Anything but "1", or a build that is not debuggable, is off. */
+static int is_root_debugging(void)
+{
+#ifdef __ANDROID__
+	char debuggable[PROP_VALUE_MAX] = "";
+	__system_property_get("ro.debuggable", debuggable);
+	if (strcmp(debuggable, "1"))
+		return 0;
+#endif
+	char state[8] = "";
+	int fd = open(ROOT_DEBUGGING_STATE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	ssize_t n = read(fd, state, sizeof state - 1);
+	close(fd);
+	return n > 0 && state[0] == '1' && (n == 1 || state[1] == '\n');
+}
+
+/* 0 when the next exec runs in that SELinux domain. */
+static int set_exec_domain(const char *context)
 {
 	int attr = open("/proc/thread-self/attr/exec", O_WRONLY | O_CLOEXEC);
-	if (attr >= 0) {
-		/* Refused without SELinux or without the policy: the shell still runs, in the daemon's domain. */
-		if (write(attr, "u:r:shell:s0", 12) < 0)
-			errno = 0;
-		close(attr);
+	if (attr < 0)
+		return -1;
+	int failed = write(attr, context, strlen(context)) < 0;
+	close(attr);
+	return failed ? -1 : 0;
+}
+
+/* 1 for a root shell; 0 for the shell user. A root shell only in the su domain: never root in another. */
+static int enter_shell_user(int status)
+{
+	if (is_root_debugging()) {
+		if (!set_exec_domain("u:r:su:s0"))
+			return 1;
+		dprintf(STDERR_FILENO, "Rooted debugging is on, but the root shell could not start: shell user.\r\n");
 	}
+	/* Refused without SELinux or without the policy: the shell still runs, in the daemon's domain. */
+	if (set_exec_domain("u:r:shell:s0"))
+		errno = 0;
 	if (setgroups(sizeof SHELL_GROUPS / sizeof *SHELL_GROUPS, SHELL_GROUPS) && geteuid() == 0)
 		fail_exit(status, "setgroups", 127);
 	if (geteuid() == 0 && (setresgid(AID_SHELL, AID_SHELL, AID_SHELL) || setresuid(AID_SHELL, AID_SHELL, AID_SHELL)))
 		fail_exit(status, "setuid", 127);
+	return 0;
 }
 
 static void run_android_shell(int slave, int status)
@@ -650,12 +690,14 @@ static void run_android_shell(int slave, int status)
 	for (int fd = 0; fd < 3; fd++)
 		dup2(slave, fd);
 	syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC);
-	enter_shell_user(status);
+	int root = enter_shell_user(status);
 	if (chdir(SHELL_HOME) && chdir("/"))
 		errno = 0;
 	setenv("HOME", SHELL_HOME, 1);
 	setenv("TERM", "xterm-256color", 1);
-	setenv("USER", "shell", 1);
+	setenv("USER", root ? "root" : "shell", 1);
+	/* The window's title says which shell it is (OSC 0). */
+	dprintf(STDOUT_FILENO, "\033]0;%s\007", root ? "Android shell (root)" : "Android shell");
 	char *argv[] = { "sh", NULL };
 	execv(SHELL_PROGRAM, argv);
 	report_error(status, SHELL_PROGRAM);

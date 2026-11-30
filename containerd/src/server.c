@@ -668,7 +668,7 @@ static const char *handle_exec(struct request *q)
 	return NULL;
 }
 
-/* A shell on Android itself, as adb shell gives it (su takes it to root): the Terminal offers it to the PC's
+/* A shell on Android itself, as adb shell gives it (root with Rooted debugging on): the Terminal offers it to the PC's
  * administrators. */
 static const char *handle_android_shell(struct request *q)
 {
