@@ -146,9 +146,9 @@ static inline int fake_sync_media(const struct sys_env *env, const struct media_
 	return 0;
 }
 
-static inline int fake_android_shell(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap)
+static inline int fake_android_shell(const struct sys_env *env, unsigned user, int rows, int cols, int *pty, int *pid, char *error, size_t cap)
 {
-	(void)env, (void)error, (void)cap;
+	(void)env, (void)user, (void)error, (void)cap;
 	fake.rows = rows;
 	fake.cols = cols;
 	*pty = -1;

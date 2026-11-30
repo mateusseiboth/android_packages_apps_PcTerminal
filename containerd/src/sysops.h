@@ -64,7 +64,8 @@ struct sys_ops {
 	void (*sleep_ms)(int ms);
 	/* A shell on Android itself as the shell user, the one adb shell gives (su takes it to root): *pty is
 	 * the master, *pid its pid. */
-	int (*android_shell)(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap);
+	/* user: the Android user who asked (root only for user 0 and administrators, with Rooted debugging on). */
+	int (*android_shell)(const struct sys_env *env, unsigned user, int rows, int cols, int *pty, int *pid, char *error, size_t cap);
 	/* Attaches the volumes named in attach (vold's, below env->external_root) at /media/<name> of the
 	 * container and lazily detaches the ones named in detach. */
 	int (*sync_media)(const struct sys_env *env, const struct media_spec *spec, const char *const *attach, int attach_count,

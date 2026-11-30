@@ -641,13 +641,70 @@ static int is_root_debugging(void)
 	if (!*type || !strcmp(type, "user"))
 		return 0;
 #endif
+	/* Only root makes that file: a regular file of root's that no one else may write. Non-blocking, so a
+	 * FIFO in its place cannot hang the daemon. */
 	char state[8] = "";
-	int fd = open(ROOT_DEBUGGING_STATE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	struct stat st;
+	int fd = open(ROOT_DEBUGGING_STATE, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return 0;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022)) {
+		close(fd);
+		return 0;
+	}
 	ssize_t n = read(fd, state, sizeof state - 1);
 	close(fd);
 	return n > 0 && state[0] == '1' && (n == 1 || state[1] == '\n');
+}
+
+#define USER_FLAG_ADMIN 0x2
+#define USER_FLAG_GUEST 0x4
+
+/* The output of a command run as this daemon, at most cap - 1 bytes; empty when it fails. */
+static void read_command(char *const argv[], char *out, size_t cap)
+{
+	int pipefd[2];
+	out[0] = 0;
+	if (pipe2(pipefd, O_CLOEXEC))
+		return;
+	pid_t child = fork();
+	if (child == 0) {
+		int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+		dup2(null, STDIN_FILENO), dup2(pipefd[1], STDOUT_FILENO), dup2(null, STDERR_FILENO);
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	close(pipefd[1]);
+	size_t used = 0;
+	ssize_t n;
+	while (child > 0 && used < cap - 1 && (n = read(pipefd[0], out + used, cap - 1 - used)) > 0)
+		used += (size_t)n;
+	out[used] = 0;
+	close(pipefd[0]);
+	if (child > 0)
+		waitpid(child, NULL, 0);
+}
+
+/* User 0, or an administrator that is not a guest, by the flags `cmd package list users` prints
+ * (UserInfo{id:name:flags}); the user files themselves are binary XML. */
+static int may_have_root(unsigned user)
+{
+	if (user == 0)
+		return 1;
+	static char out[16384];
+	char *argv[] = { "/system/bin/cmd", "package", "list", "users", NULL };
+	read_command(argv, out, sizeof out);
+	char key[32];
+	snprintf(key, sizeof key, "UserInfo{%u:", user);
+	char *line = strstr(out, key);
+	char *end = line ? strchr(line, '}') : NULL;
+	if (!end)
+		return 0;
+	char *colon = end;
+	while (colon > line && *colon != ':')
+		colon--;
+	unsigned long flags = strtoul(colon + 1, NULL, 16);
+	return (flags & USER_FLAG_ADMIN) && !(flags & USER_FLAG_GUEST);
 }
 
 /* 0 when the next exec runs in that SELinux domain. */
@@ -662,9 +719,9 @@ static int set_exec_domain(const char *context)
 }
 
 /* 1 for a root shell; 0 for the shell user. A root shell only in the su domain: never root in another. */
-static int enter_shell_user(int status)
+static int enter_shell_user(int status, int root_allowed)
 {
-	if (is_root_debugging()) {
+	if (root_allowed) {
 		if (!set_exec_domain("u:r:su:s0"))
 			return 1;
 		dprintf(STDERR_FILENO, "Rooted debugging is on, but the root shell could not start: shell user.\r\n");
@@ -679,7 +736,7 @@ static int enter_shell_user(int status)
 	return 0;
 }
 
-static void run_android_shell(int slave, int status)
+static void run_android_shell(int slave, int status, int root_allowed)
 {
 	sigset_t none;
 	sigemptyset(&none);
@@ -691,7 +748,7 @@ static void run_android_shell(int slave, int status)
 	for (int fd = 0; fd < 3; fd++)
 		dup2(slave, fd);
 	syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC);
-	int root = enter_shell_user(status);
+	int root = enter_shell_user(status, root_allowed);
 	if (chdir(SHELL_HOME) && chdir("/"))
 		errno = 0;
 	setenv("HOME", SHELL_HOME, 1);
@@ -706,11 +763,11 @@ static void run_android_shell(int slave, int status)
 }
 
 /* The shell's parent leaves right away, so the shell is init's child and never a zombie of this process. */
-static void run_shell_parent(int slave, int status, int report)
+static void run_shell_parent(int slave, int status, int report, int root_allowed)
 {
 	pid_t pid = fork();
 	if (pid == 0)
-		run_android_shell(slave, status);
+		run_android_shell(slave, status, root_allowed);
 	write_all(report, &pid, sizeof pid);
 	_exit(0);
 }
@@ -735,9 +792,12 @@ static int open_host_pty(const struct sys_env *env, int rows, int cols, int *sla
 	return master;
 }
 
-static int linux_android_shell(const struct sys_env *env, int rows, int cols, int *pty, int *pid, char *error, size_t cap)
+static int linux_android_shell(const struct sys_env *env, unsigned user, int rows, int cols, int *pty, int *pid, char *error,
+			       size_t cap)
 {
 	int status[2], report[2], slave = -1;
+	/* Decided here, before the fork: the option's state and who asked. */
+	int root_allowed = is_root_debugging() && may_have_root(user);
 	*pty = open_host_pty(env, rows, cols, &slave);
 	if (*pty < 0 || pipe2(status, O_CLOEXEC) || pipe2(report, O_CLOEXEC)) {
 		snprintf(error, cap, "pty: %s", strerror(errno));
@@ -747,7 +807,7 @@ static int linux_android_shell(const struct sys_env *env, int rows, int cols, in
 	}
 	pid_t child = fork();
 	if (child == 0)
-		run_shell_parent(slave, status[1], report[1]);
+		run_shell_parent(slave, status[1], report[1], root_allowed);
 	close(status[1]), close(report[1]), close(slave);
 	pid_t shell = -1;
 	int failed = child < 0 || read_all(report[0], &shell, sizeof shell);

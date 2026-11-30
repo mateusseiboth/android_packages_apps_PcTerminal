@@ -675,7 +675,7 @@ static const char *handle_android_shell(struct request *q)
 	int rows = 0, cols = 0, pty = -1, pid = 0;
 	if (read_terminal_size(q, &rows, &cols))
 		return fail(q, "bad_request", "rows and cols go from 1 to 1000");
-	if (q->s->ops->android_shell(q->s->env, rows, cols, &pty, &pid, q->message, sizeof q->message))
+	if (q->s->ops->android_shell(q->s->env, q->user, rows, cols, &pty, &pid, q->message, sizeof q->message))
 		return "exec_failed";
 	send_exec_reply(q, pid, pty);
 	return NULL;
