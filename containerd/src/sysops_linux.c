@@ -660,51 +660,216 @@ static int is_root_debugging(void)
 #define USER_FLAG_ADMIN 0x2
 #define USER_FLAG_GUEST 0x4
 
-/* The output of a command run as this daemon, at most cap - 1 bytes; empty when it fails. */
-static void read_command(char *const argv[], char *out, size_t cap)
+static ssize_t read_all_upto(int fd, unsigned char *buf, size_t cap)
 {
-	int pipefd[2];
-	out[0] = 0;
-	if (pipe2(pipefd, O_CLOEXEC))
-		return;
-	pid_t child = fork();
-	if (child == 0) {
-		int null = open("/dev/null", O_RDWR | O_CLOEXEC);
-		dup2(null, STDIN_FILENO), dup2(pipefd[1], STDOUT_FILENO), dup2(null, STDERR_FILENO);
-		execv(argv[0], argv);
-		_exit(127);
-	}
-	close(pipefd[1]);
 	size_t used = 0;
 	ssize_t n;
-	while (child > 0 && used < cap - 1 && (n = read(pipefd[0], out + used, cap - 1 - used)) > 0)
+	while (used < cap && (n = read(fd, buf + used, cap - used)) > 0)
 		used += (size_t)n;
-	out[used] = 0;
-	close(pipefd[0]);
-	if (child > 0)
-		waitpid(child, NULL, 0);
+	return (ssize_t)used;
 }
 
-/* User 0, or an administrator that is not a guest, by the flags `cmd package list users` prints
- * (UserInfo{id:name:flags}); the user files themselves are binary XML. */
+/* ---- who may have root: the user's own file, /data/system/users/<id>.xml ---------------- */
+
+/* Only the system writes that file, and the attributes of its first tag, <user id flags type ...>, are
+ * the system's own: the name the person chose comes later, as element text. The file is binary XML (ABX)
+ * on current releases and text XML before; both are read here, the first tag only. Any doubt is "no". */
+#define USERS_DIR "/data/system/users"
+#define USER_FILE_MAX 65536
+#define GUEST_TYPE "android.os.usertype.full.GUEST"
+
+struct user_head {
+	int has_id, has_flags;
+	long id;
+	unsigned long flags;
+	char type[96];
+};
+
+struct abx {
+	const unsigned char *p, *end;
+	struct { const unsigned char *s; unsigned n; } pool[1024];
+	unsigned pooled;
+};
+
+static int abx_bytes(struct abx *x, size_t n, const unsigned char **out)
+{
+	if ((size_t)(x->end - x->p) < n)
+		return -1;
+	*out = x->p;
+	x->p += n;
+	return 0;
+}
+
+static int abx_u16(struct abx *x, unsigned *v)
+{
+	const unsigned char *b;
+	if (abx_bytes(x, 2, &b))
+		return -1;
+	*v = (unsigned)b[0] << 8 | b[1];
+	return 0;
+}
+
+static int abx_u32(struct abx *x, unsigned long *v)
+{
+	const unsigned char *b;
+	if (abx_bytes(x, 4, &b))
+		return -1;
+	*v = (unsigned long)b[0] << 24 | (unsigned long)b[1] << 16 | (unsigned long)b[2] << 8 | b[3];
+	return 0;
+}
+
+static int abx_string(struct abx *x, const unsigned char **s, unsigned *n)
+{
+	return abx_u16(x, n) || abx_bytes(x, *n, s) ? -1 : 0;
+}
+
+static int abx_interned(struct abx *x, const unsigned char **s, unsigned *n)
+{
+	unsigned index;
+	if (abx_u16(x, &index))
+		return -1;
+	if (index != 0xffff) {
+		if (index >= x->pooled)
+			return -1;
+		*s = x->pool[index].s, *n = x->pool[index].n;
+		return 0;
+	}
+	if (abx_string(x, s, n) || x->pooled >= sizeof x->pool / sizeof *x->pool)
+		return -1;
+	x->pool[x->pooled].s = *s, x->pool[x->pooled].n = *n, x->pooled++;
+	return 0;
+}
+
+enum { ABX_NULL = 1, ABX_STRING, ABX_INTERNED, ABX_HEX, ABX_BASE64, ABX_INT, ABX_INT_HEX, ABX_LONG, ABX_LONG_HEX,
+       ABX_FLOAT, ABX_DOUBLE, ABX_TRUE, ABX_FALSE };
+
+/* One value of the given type: its text (strings) or its number (ints); others are skipped. */
+static int abx_value(struct abx *x, int type, const unsigned char **s, unsigned *n, unsigned long *num, int *is_num)
+{
+	const unsigned char *skip;
+	*s = NULL, *n = 0, *is_num = 0;
+	switch (type) {
+	case ABX_NULL: case ABX_TRUE: case ABX_FALSE: return 0;
+	case ABX_STRING: return abx_string(x, s, n);
+	case ABX_INTERNED: return abx_interned(x, s, n);
+	case ABX_HEX: case ABX_BASE64: { unsigned len; return abx_u16(x, &len) || abx_bytes(x, len, &skip) ? -1 : 0; }
+	case ABX_INT: case ABX_INT_HEX: *is_num = 1; return abx_u32(x, num);
+	case ABX_FLOAT: return abx_bytes(x, 4, &skip);
+	case ABX_LONG: case ABX_LONG_HEX: case ABX_DOUBLE: return abx_bytes(x, 8, &skip);
+	default: return -1;
+	}
+}
+
+static int is_name(const unsigned char *s, unsigned n, const char *want)
+{
+	return s && n == strlen(want) && !memcmp(s, want, n);
+}
+
+static int read_user_head_abx(const unsigned char *data, size_t size, struct user_head *h)
+{
+	static struct abx x;
+	memset(&x, 0, sizeof x);
+	x.p = data + 4, x.end = data + size;
+	int in_user = 0;
+	while (x.p < x.end) {
+		int token = *x.p & 0x0f, type = *x.p >> 4;
+		x.p++;
+		const unsigned char *s, *vs;
+		unsigned n, vn;
+		unsigned long num;
+		int is_num;
+		if (token == 15) { /* attribute */
+			if (abx_interned(&x, &s, &n) || abx_value(&x, type, &vs, &vn, &num, &is_num))
+				return -1;
+			if (!in_user)
+				continue;
+			if (is_name(s, n, "id") && is_num)
+				h->has_id = 1, h->id = (long)(int)num;
+			else if (is_name(s, n, "flags") && is_num)
+				h->has_flags = 1, h->flags = num;
+			else if (is_name(s, n, "type") && vs && vn < sizeof h->type)
+				memcpy(h->type, vs, vn), h->type[vn] = 0;
+			continue;
+		}
+		if (in_user)
+			return 0; /* the first tag's attributes end here */
+		if (token == 2) { /* start tag */
+			if (abx_interned(&x, &s, &n))
+				return -1;
+			if (!is_name(s, n, "user"))
+				return -1;
+			in_user = 1;
+		} else if (token == 0 || token == 1) {
+			continue; /* start or end of document: no data */
+		} else if (abx_value(&x, type, &vs, &vn, &num, &is_num)) {
+			return -1;
+		}
+	}
+	return in_user ? 0 : -1;
+}
+
+/* Text XML: the first <user ...> tag, up to its first '>'. */
+static int read_user_head_text(const char *data, struct user_head *h)
+{
+	const char *tag = strstr(data, "<user ");
+	const char *close = tag ? strchr(tag, '>') : NULL;
+	if (!close)
+		return -1;
+	const char *names[] = { " id=\"", " flags=\"", " type=\"" };
+	for (int i = 0; i < 3; i++) {
+		const char *at = strstr(tag, names[i]);
+		if (!at || at > close)
+			continue;
+		at += strlen(names[i]);
+		const char *q = strchr(at, '"');
+		if (!q || q > close)
+			return -1;
+		char value[96];
+		size_t len = (size_t)(q - at);
+		if (len >= sizeof value)
+			return -1;
+		memcpy(value, at, len), value[len] = 0;
+		char *rest;
+		if (i == 0)
+			h->id = strtol(value, &rest, 10), h->has_id = *value && !*rest;
+		else if (i == 1)
+			h->flags = strtoul(value, &rest, 10), h->has_flags = *value && !*rest;
+		else
+			memcpy(h->type, value, len + 1);
+	}
+	return 0;
+}
+
+#define USER_FLAG_ADMIN 0x2
+#define USER_FLAG_GUEST 0x4
+
+/* User 0, or an administrator that is not a guest, by its own file. */
 static int may_have_root(unsigned user)
 {
 	if (user == 0)
 		return 1;
-	static char out[16384];
-	char *argv[] = { "/system/bin/cmd", "package", "list", "users", NULL };
-	read_command(argv, out, sizeof out);
-	char key[32];
-	snprintf(key, sizeof key, "UserInfo{%u:", user);
-	char *line = strstr(out, key);
-	char *end = line ? strchr(line, '}') : NULL;
-	if (!end)
+	static unsigned char data[USER_FILE_MAX + 1];
+	char path[64];
+	struct stat st;
+	snprintf(path, sizeof path, USERS_DIR "/%u.xml", user);
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
 		return 0;
-	char *colon = end;
-	while (colon > line && *colon != ':')
-		colon--;
-	unsigned long flags = strtoul(colon + 1, NULL, 16);
-	return (flags & USER_FLAG_ADMIN) && !(flags & USER_FLAG_GUEST);
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (st.st_uid != 0 && st.st_uid != 1000) || st.st_size > USER_FILE_MAX) {
+		close(fd);
+		return 0;
+	}
+	ssize_t size = read_all_upto(fd, data, USER_FILE_MAX);
+	close(fd);
+	if (size < 8)
+		return 0;
+	data[size] = 0;
+	struct user_head h;
+	memset(&h, 0, sizeof h);
+	int failed = !memcmp(data, "ABX\0", 4) ? read_user_head_abx(data, (size_t)size, &h)
+					       : read_user_head_text((const char *)data, &h);
+	return !failed && h.has_id && h.id == (long)user && h.has_flags && (h.flags & USER_FLAG_ADMIN) &&
+	       !(h.flags & USER_FLAG_GUEST) && strcmp(h.type, GUEST_TYPE);
 }
 
 /* 0 when the next exec runs in that SELinux domain. */
