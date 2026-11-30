@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -56,7 +57,17 @@ class CellMetrics(paint: Paint) {
     }
 }
 
-private data class Palette(val foreground: Int, val background: Int, val selection: Int)
+private data class Palette(val foreground: Int, val background: Int, val selection: Int, val ansi: IntArray)
+
+/** The 16 ANSI colors for a light surface: the xterm ones (white, bright yellow...) vanish on it. */
+private val LIGHT_ANSI = intArrayOf(
+    0x000000, 0xCD3131, 0x107C10, 0x949800, 0x0451A5, 0xBC05BC, 0x0598BC, 0x555555,
+    0x666666, 0xCD3131, 0x14CE14, 0xB5BA00, 0x0451A5, 0xBC05BC, 0x0598BC, 0xA5A5A5,
+).map { 0xFF000000.toInt() or it }.toIntArray()
+
+/** The xterm palette, with the first 16 colors replaced when the surface is light. */
+private val LIGHT_PALETTE = TermColor.PALETTE.copyOf().also { LIGHT_ANSI.forEachIndexed { i, c -> it[i] = c } }
+private val PALETTES: Map<Boolean, IntArray> = mapOf(false to LIGHT_PALETTE, true to TermColor.PALETTE)
 
 /** Shortcuts the view handles itself; the others go to the window. */
 private val VIEW_SHORTCUTS: Map<Shortcut, (TerminalViewState) -> Unit> = mapOf(
@@ -83,7 +94,8 @@ fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shor
     }
     val metrics = remember(paint) { CellMetrics(paint) }
     val colors = MaterialTheme.colorScheme
-    val palette = Palette(colors.onSurface.toArgb(), colors.surface.toArgb(), (colors.primary.toArgb() and 0x00FFFFFF) or (SELECTION_ALPHA shl 24))
+    val palette = Palette(colors.onSurface.toArgb(), colors.surface.toArgb(), (colors.primary.toArgb() and 0x00FFFFFF) or (SELECTION_ALPHA shl 24),
+        PALETTES.getValue(isSystemInDarkTheme()))
     val focus = remember { FocusRequester() }
     val context = LocalContext.current
     val clipboard = remember(context) { TerminalClipboard(context) }
@@ -176,8 +188,8 @@ private fun drawSelection(canvas: android.graphics.Canvas, snapshot: TerminalSna
 
 /** fg and bg of a style, with inverse, dim and invisible applied. */
 private fun resolveColors(style: CellStyle, palette: Palette): Pair<Int, Int> {
-    val fg = TermColor.toArgb(style.fg, palette.foreground)
-    val bg = TermColor.toArgb(style.bg, palette.background)
+    val fg = TermColor.toArgb(style.fg, palette.foreground, palette.ansi)
+    val bg = TermColor.toArgb(style.bg, palette.background, palette.ansi)
     val (front, back) = if (style.isInverse) bg to fg else fg to bg
     val shown = if (style.isDim) (front and 0x00FFFFFF) or (DIM_ALPHA shl 24) else front
     return (if (style.isInvisible) back else shown) to back
