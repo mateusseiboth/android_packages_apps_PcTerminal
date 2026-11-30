@@ -178,10 +178,11 @@ or `public:<major>,<minor>` for a volume without one. The labels are not in the 
 used. `/media` is an empty tmpfs of the container (a step of the mount plan, optional), so a distro's own
 `/media` is not touched.
 
-- **Ownership.** vold mounts vfat, exFAT and NTFS volumes as `root:media_rw` with mode 0770/0660 (`fmask=0007`).
-  Each one is cloned with `open_tree` and id-mapped (`mount_setattr(MOUNT_ATTR_IDMAP)`, the same
-  `make_idmap_userns` as the home) so that uid 0 and gid `media_rw` are the container user: the account owns
-  the files and can write them, and new files are `root:media_rw` on the drive, as vold's own mounts have them.
+- **Ownership.** vold mounts vfat and exFAT volumes as `root:external_storage` with mode 0770 (`fmask=0007`), and
+  an ext4 one is `media_rw:media_rw`. Each is cloned with `open_tree` and id-mapped
+  (`mount_setattr(MOUNT_ATTR_IDMAP)`, the same `make_idmap_userns` as the home) so that whoever owns the volume's
+  root folder is the container user: the account owns the files and can write them. The folder in `/media` is made
+  with the ids of the container's root: that tmpfs belongs to its user namespace, where Android's root has no id.
   The kernel (7.x, `kernel/pc`) has `FS_ALLOW_IDMAP` in vfat, exfat, ext4 and ntfs3, all built in
   (`pc.config`), so every file system vold mounts takes the id map. An ext4 drive keeps its own owners: only
   files of root show as the account, the rest as `nobody`. Container root is not mapped, so it cannot write
