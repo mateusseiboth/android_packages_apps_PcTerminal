@@ -620,7 +620,7 @@ static int linux_exec_in(const struct sys_env *env, const struct exec_spec *spec
 
 /* What adb shell gives: the shell user (2000) with adbd's groups (adb, log, input, inet, Bluetooth,
  * storage, network stats, readproc, uhid), in SELinux's shell domain. With Rooted debugging on in
- * Developer options (and a debuggable build) it is root in the su domain, as adb shell is after adb root:
+ * Developer options (on a userdebug or eng build) it is root in the su domain, as adb shell is after adb root:
  * the image has no su and no adb client. The environment is the daemon's, from init: PATH,
  * BOOTCLASSPATH and the rest, which am, pm and cmd need. */
 #define SHELL_PROGRAM "/system/bin/sh"
@@ -631,13 +631,14 @@ static const gid_t SHELL_GROUPS[] = { 1004, 1007, 1011, 1015, 1028, 1078, 1079, 
 
 /* Rooted debugging's own state, which only its root service (adb_root) writes, and not
  * service.adb.root: adbd sets that only for an adb root from another computer, and the shell user can
- * set it too. Anything but "1", or a build that is not debuggable, is off. */
+ * set it too. Anything but "1", or a user build, is off. */
 static int is_root_debugging(void)
 {
 #ifdef __ANDROID__
-	char debuggable[PROP_VALUE_MAX] = "";
-	__system_property_get("ro.debuggable", debuggable);
-	if (strcmp(debuggable, "1"))
+	/* ro.build.type and not ro.debuggable, which LineageOS leaves at 0 on userdebug builds too. */
+	char type[PROP_VALUE_MAX] = "";
+	__system_property_get("ro.build.type", type);
+	if (!*type || !strcmp(type, "user"))
 		return 0;
 #endif
 	char state[8] = "";
