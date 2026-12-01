@@ -17,8 +17,8 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
 
 ## Usage
 
-- Open **Terminal**. With one container it opens straight into its shell; with several it asks which one; with
-  none it opens the install page.
+- Open **Terminal**. It opens on the containers page: open a container's shell, install a distribution, manage
+  the containers or, for the PC's administrators, open the **Android shell**, also before any container exists.
 - **Install a distribution**: pick a distribution and a release (amd64, `default` variant of the image server),
   name the container and install. The app downloads `rootfs.tar.xz`, checks it against the release's
   `SHA256SUMS`, and pc-containerd extracts it. The shell opens when it is done.

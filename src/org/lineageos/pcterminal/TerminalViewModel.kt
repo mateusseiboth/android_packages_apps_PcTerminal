@@ -25,7 +25,6 @@ import org.lineageos.pcterminal.core.DistroGroup
 import org.lineageos.pcterminal.core.DistroImage
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.ImageIndex
-import org.lineageos.pcterminal.core.LaunchPlan
 import org.lineageos.pcterminal.core.Names
 import org.lineageos.pcterminal.core.Tabs
 import org.lineageos.pcterminal.core.valueOrNull
@@ -85,11 +84,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         val result = DaemonConnection.withClient { it.list() }
         val containers = result.valueOrNull() ?: return state.update { it.copy(page = Page.PICKER, error = ContainerError.UNREACHABLE) }
         state.update { it.copy(containers = containers) }
-        when (val plan = LaunchPlan.decide(containers)) {
-            is LaunchPlan.OpenShell -> openShell(plan.name, asRoot = false)
-            LaunchPlan.ShowPicker -> show(Page.PICKER)
-            LaunchPlan.ShowInstall -> showInstall()
-        }
+        // Always the containers page, also with one container or none: the Android shell is there.
+        show(Page.PICKER)
     }
 
     // ---- pages ---------------------------------------------------------------------------

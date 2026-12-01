@@ -8,7 +8,7 @@
   only together with `containerd/src/server.c`, `core/.../ContainerClient.kt` and the README.
 - The daemon's privileged calls go through `sys_ops` (`containerd/src/sysops.h`); host tests use the fake in
   `containerd/tests/fakesys.h`. Every path inside a rootfs goes through `inroot.h` (openat2 RESOLVE_IN_ROOT).
-- Tables over if/else (`HANDLERS`, `WRITERS`, `ICON_PLACES`, `DEFAULT_MESSAGES`, `LaunchPlan`). Names start with
+- Tables over if/else (`HANDLERS`, `WRITERS`, `ICON_PLACES`, `DEFAULT_MESSAGES`). Names start with
   an English verb or prefix.
 - UI text: pt-BR in `res/values-pt`, English in `res/values`; what happened and what to do, no em dash, no
   design explanations (`tests/test_strings.py`).
