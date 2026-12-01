@@ -108,6 +108,7 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
 | X11, without the bundle | `xwayland-satellite :0` | `xwayland-satellite`, `xorg-x11-server-Xwayland` / `xwayland` and a built satellite / `xwayland-satellite`, `xorg-xwayland` |
+| system tray of old X11 apps | `/run/pc-x11/bin/pc-tray-x11`, the XEmbed tray of display `:0` | nothing: the X11 bundle |
 
 - **Sound.** Before it starts PipeWire the daemon writes `/etc/pipewire/pipewire.conf.d/pc-android.conf` (owned
   by container root, 0644): `libpipewire-module-pipe-tunnel` as a sink named `android` (S16LE, 48 kHz,
@@ -117,12 +118,13 @@ Host trials (`--rootless`) map only container root, so they start no session.
   arrives through `AudioTrack`; the daemon never makes it, and the module is `nofail`, so PipeWire runs without
   it. PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
 - **The X11 bundle.** `/system_ext/pc-x11`, bind-mounted read-only at `/run/pc-x11` in every container: Xwayland
-  (with glamor, DRI3 and GLX, and its own Mesa with every Gallium driver), xwayland-satellite, xkbcomp with the XKB data, dbus-daemon and pc-tray,
+  (with glamor, DRI3 and GLX, and its own Mesa with every Gallium driver), xwayland-satellite, xkbcomp with the XKB data, dbus-daemon, pc-tray and pc-tray-x11,
   each with its libraries and its own `ld.so` (`packages/apps/PcWayland/x11`), so they run on any distro and libc.
   `/run/pc-x11/bin` ends the default `PATH`, which is how the bundle's satellite finds its Xwayland.
 - **System tray.** `pc-tray` is the session's StatusNotifierItem watcher and host: it hands each app's tray icon
   and menu to the compositor (`pc_tray_v1`; PcWayland's README, "System tray"). It waits up to a minute for the
-  session bus and, as long as it takes, for the compositor.
+  session bus and, as long as it takes, for the compositor. `pc-tray-x11` does the same for the X11 apps that only
+  know the XEmbed tray; it looks for a running X server every 5 seconds and starts none.
 - **Flatpak.** It installs nothing without a system bus, so every container gets one (the bundle's dbus-daemon
   under the name `pc-system-bus`, so the daemon tells it from the session's; services own names as their
   `system.d` files allow, and nothing is activated). A person's `flatpak install` goes to their own

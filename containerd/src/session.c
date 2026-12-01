@@ -123,7 +123,8 @@ static void build_satellite(struct command *c, program_paths paths)
 	add_arg(c, ":0");
 }
 
-/* The tray icons of the container's apps (PcWayland's x11/pc-tray): it waits for the bus and the compositor. */
+/* The tray icons of the container's apps (PcWayland's x11/pc-tray and x11/pc-tray-x11): each waits for the
+ * compositor, and for the session bus or the X server. */
 static void build_tray(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
 static void build_pipewire(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
@@ -227,6 +228,7 @@ static const struct piece PIECES[] = {
 	  { "xwayland-satellite" },
 	  { { { "xwayland-satellite", "Xwayland" }, build_satellite, 1 }, { { "xwayland-satellite", "Xwayland" }, build_satellite, 0 } },
 	  NULL, 0, NULL },
+	{ "tray-x11", { "pc-tray-x11" }, { { { "pc-tray-x11" }, build_tray, 1 } }, NULL, 0, NULL },
 };
 
 static int has_line(const char *text, const char *line)
