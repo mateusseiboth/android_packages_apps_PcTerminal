@@ -42,7 +42,10 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
 
 Inside a container the person is `<user>` (uid 1000, from the Android user's name, `user` when it has none),
 with passwordless `sudo` when the distribution has sudo, and a root shell one click away otherwise. Their
-Android storage is their home folder.
+Android storage is their home folder: Android's Download, Documents, Pictures, Music and Movies are
+`~/Download`, `~/Documents`, `~/Pictures`, `~/Music` and `~/Movies`, and what a program saves there shows up in
+Android (and the other way round). Programs that go by the XDG folders (browsers, file managers, file pickers)
+are pointed at those same folders (see Sharing).
 
 ## Design
 
@@ -172,6 +175,17 @@ id-maps it (`mount_setattr(MOUNT_ATTR_IDMAP)`) with a user namespace that maps t
 user's host id; the container's init attaches it with `move_mount`. Files the container user writes are then
 owned by MediaProvider and `media_rw` on disk, as if an Android app had written them. When the kernel or the
 file system refuses, the folder is bound as is (see Limits).
+
+The home is Android's storage itself, so there is one set of folders, not a copy. Android names them
+`Download` and `Movies`, where the XDG convention says `Downloads` and `Videos`; left alone, a browser in the
+container would save into a new `~/Downloads` that Android never looks at. At every start, when the home has no
+`~/.config/user-dirs.dirs`, the init writes one that points `XDG_DOWNLOAD_DIR`, `XDG_DOCUMENTS_DIR`,
+`XDG_MUSIC_DIR`, `XDG_PICTURES_DIR` and `XDG_VIDEOS_DIR` at `Download`, `Documents`, `Music`, `Pictures` and
+`Movies`, and Desktop, Templates and Public at `$HOME` (XDG's "none", so no extra folder appears in Android).
+It is written as the container's user (`setfsuid`), since container root is not mapped on the storage. A
+`user-dirs.dirs` that already exists, from the distro's `xdg-user-dirs-update` or the person, is kept: delete
+it (or edit it) in a container made before this to get the mapping. Files made from the container are not
+indexed by Android's MediaStore, so a gallery or music app may take a rescan to list them.
 
 `/data/misc/pc-wayland/<userId>` belongs to the user's system uid (`userId * 100000 + 1000`, the uid the
 compositor connects as), mode 0711: the daemon makes it, and puts owner and mode right, as soon as that uid

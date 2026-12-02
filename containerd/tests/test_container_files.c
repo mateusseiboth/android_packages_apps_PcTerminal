@@ -128,11 +128,34 @@ static void prepares_display_0_for_x11(void)
 	CHECK(!system(cmd));
 }
 
+/* Android's storage is the home: the XDG folders must point at Android's names, and what exists stays. */
+static void points_the_xdg_folders_at_androids(void)
+{
+	char cmd[512];
+	snprintf(root, sizeof root, "/tmp/pccfiles-XXXXXX");
+	CHECK(mkdtemp(root) != NULL);
+	snprintf(cmd, sizeof cmd, "mkdir -p %s/home/mateus", root);
+	CHECK(!system(cmd));
+	struct container_files f = { root, "debian", "mateus", NULL };
+	write_user_dirs(&f);
+	CHECK(strstr(read_back("home/mateus/.config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Download\"\n") != NULL);
+	CHECK(strstr(read_back("home/mateus/.config/user-dirs.dirs"), "XDG_VIDEOS_DIR=\"$HOME/Movies\"\n") != NULL);
+	snprintf(cmd, sizeof cmd, "printf 'XDG_DOWNLOAD_DIR=\"$HOME/Mine\"\\n' > %s/home/mateus/.config/user-dirs.dirs", root);
+	CHECK(!system(cmd));
+	write_user_dirs(&f);
+	CHECK_STR(read_back("home/mateus/.config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Mine\"\n");
+	snprintf(cmd, sizeof cmd, "rm -rf %s", root);
+	CHECK(!system(cmd));
+	struct container_files none = { "/nonexistent", "debian", "mateus", NULL };
+	write_user_dirs(&none); /* no home: nothing to do */
+}
+
 int main(void)
 {
 	RUN(writes_account_hosts_and_dns);
 	RUN(files_keep_their_modes_under_any_umask);
 	RUN(each_user_reaches_their_runtime_folder);
 	RUN(prepares_display_0_for_x11);
+	RUN(points_the_xdg_folders_at_androids);
 	return CHECK_DONE();
 }

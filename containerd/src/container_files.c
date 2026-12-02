@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/fsuid.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -146,4 +147,36 @@ int write_container_files(const struct container_files *f)
 	prepare_display(f);
 	make_service_dirs(f);
 	return failed;
+}
+
+/* The person's home is Android's storage, whose folders have Android's names (Download, Movies), not the
+ * XDG ones (Downloads, Videos) that browsers, file managers and file pickers go by. Pointing the XDG
+ * folders at Android's makes a download in either world show up in the other. Desktop, Templates and
+ * Public have no Android folder: $HOME is XDG's way to say "none", so nothing is made in the storage. */
+static const char USER_DIRS[] =
+	"XDG_DESKTOP_DIR=\"$HOME\"\n"
+	"XDG_TEMPLATES_DIR=\"$HOME\"\n"
+	"XDG_PUBLICSHARE_DIR=\"$HOME\"\n"
+	"XDG_DOWNLOAD_DIR=\"$HOME/Download\"\n"
+	"XDG_DOCUMENTS_DIR=\"$HOME/Documents\"\n"
+	"XDG_MUSIC_DIR=\"$HOME/Music\"\n"
+	"XDG_PICTURES_DIR=\"$HOME/Pictures\"\n"
+	"XDG_VIDEOS_DIR=\"$HOME/Movies\"\n";
+
+/* Written once: what the person (or the distro's xdg-user-dirs) already chose is kept. Made as the
+ * container's user (fsuid): root is not mapped on the storage, the user is. */
+void write_user_dirs(const struct container_files *f)
+{
+	char home[PATH_MAX], dir[PATH_MAX + 16], path[PATH_MAX + 48];
+	struct stat st;
+	snprintf(home, sizeof home, "%s/home/%s", f->root, f->user);
+	snprintf(dir, sizeof dir, "%s/.config", home);
+	snprintf(path, sizeof path, "%s/user-dirs.dirs", dir);
+	if (stat(home, &st) || !S_ISDIR(st.st_mode) || !access(path, F_OK))
+		return;
+	int old_uid = setfsuid(CONTAINER_USER_ID), old_gid = setfsgid(CONTAINER_USER_ID);
+	if (!make_dirs(dir, 0755) || !stat(dir, &st))
+		save_text_file(path, USER_DIRS, 0644);
+	setfsuid((uid_t)old_uid);
+	setfsgid((gid_t)old_gid);
 }

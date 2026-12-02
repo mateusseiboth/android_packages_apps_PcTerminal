@@ -307,6 +307,7 @@ static void write_inside(struct setup *u)
 	snprintf(home, sizeof home, "/home/%s", u->spec->user);
 	if (!u->has_home && !mkdir(home, 0755) && chown(home, CONTAINER_USER_ID, CONTAINER_USER_ID))
 		errno = 0;
+	write_user_dirs(&f);
 }
 
 /* ---- the init: reaps orphans, ends everything on SIGTERM -------------------------------- */
