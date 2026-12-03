@@ -28,6 +28,9 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   `shell` user with adbd's groups. With **Rooted debugging** on in Developer options it opens as root (the su
   domain), as `adb shell` does after `adb root`; the system has no `su`. For a PC without a network
   or a second computer for adb, and for apps such as Termux that do not run in the desktop's Android user.
+- **USB devices and drives**: the USB button (or **USB devices** on the first page) lists what is plugged in. Share
+  a device with a container (flashrom with a CH341A, Arduino and phone flashing tools reach it through libusb) or
+  give a whole drive to a container (`fdisk`, `dd`, formatting), and take it back (see USB devices and drives).
 - Keys: Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown and Ctrl+PageUp switch tabs,
   Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+Shift+A select all, Shift+PageUp/PageDown or the mouse wheel
   scroll back. Dead keys (ABNT2 accents) compose.
@@ -162,6 +165,8 @@ Container uid/gid `n` (0..65535) is host id `2000000000 + userId * 100000 + n`.
 | --- | --- | --- |
 | `/home/<user>` | `/data/media/<userId>` | id-mapped mount: MediaProvider's uid and `media_rw` are the container user |
 | `/media/<name>` | `/mnt/media_rw/<name>` (vold's USB sticks and SD cards) | id-mapped clone of each volume, attached as drives come and go (see External storage) |
+| `/dev/bus/usb/BBB/DDD` | the same node of a USB device the person shared | id-mapped clone of that one node (see USB devices and drives) |
+| `/dev/sdX`, `/dev/sdXN` | the nodes of a USB drive given as a whole disk | the same, from `/dev/block` |
 | `/run/pc-wayland` | `/data/misc/pc-wayland/<userId>` | bind; `WAYLAND_DISPLAY=/run/pc-wayland/wayland-0` |
 | `/dev/dri` | `/dev/dri` | recursive bind (render nodes are 0666) |
 | `/dev/snd`, `/dev/fuse` | the same, when present | bind |
@@ -232,6 +237,81 @@ used. `/media` is an empty tmpfs of the container (a step of the mount plan, opt
   still holds the file system.
 - **Host trials** (`--rootless`, `--root`) have no external storage: no `/media`, no watcher.
 
+### USB devices and drives
+
+Two ways to give a container hardware that comes and goes, each for one container at a time. The Terminal app
+lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container before it shares.
+
+- **The mechanism.** A container cannot `mknod`, and Android's nodes belong to root and a group the container does
+  not have (`root:usb 0660`, ueventd's). For each node the daemon takes `open_tree(OPEN_TREE_CLONE)` of the node's
+  own mount (only device nodes are accepted), id-maps the clone with the same `make_idmap_userns` as the storage so
+  that the node's owner and group show as the container's user, and a child that entered the container's mount
+  namespace attaches it with `move_mount` at the same path below `/dev` (`containerd/src/sysops_nodes.c`; the
+  folders and the file are made as the root of the container's range, as for `/media`). Only that node is given
+  and the node on the host is never touched, so there is no owner or mode to put back: the clone is detached
+  (`MNT_DETACH`, a program that has the node open keeps it until it closes it) and the file removed. The kernel's
+  tmpfs takes id maps (`FS_ALLOW_IDMAP` in `mm/shmem.c`), and container root, whose capabilities cover ids it
+  maps, can open the node too (`sudo`).
+- **A USB device** (`usb_share`): the node `/dev/bus/usb/BBB/DDD` at the same path, readable and writable by the
+  container's user, which is what libusb opens. libusb also lists `/sys/bus/usb/devices`: the container's `/sys` is
+  the host's, recursively and read-only, so that is there already (sysfs attributes are world readable) and there
+  is nothing to add. **Sharing ends when the device is unplugged**; a device plugged back has a new address and
+  is shared again, by the person (the app lists it again by its address, so a new request is a new decision). It
+  also ends when the container stops (its mount namespace goes away) and on `usb_unshare`. A device with a mounted
+  disk of Android's, or a disk held by a container, is refused (`busy`): that is the drive case.
+- **A drive as a whole disk** (`disk_share`): the app has vold let go first (`StorageManager.unmount`, with
+  `MOUNT_UNMOUNT_FILESYSTEMS` in the manifest and in `etc/privapp-permissions-pcterminal.xml`, as PcDisks does),
+  waits until no volume of the disk is mounted, and only then asks the daemon, which refuses a disk whose device
+  number (or a partition's) is in its mount table (`busy`). The container gets `/dev/sdX` and `/dev/sdXN`,
+  readable and writable by its user. The two systems never have the same file system mounted: Android has none
+  while the disk is held (the app unmounts a volume that is mounted again meanwhile, say from Settings), and
+  `disk_unshare` refuses while the container has a file system of the disk mounted (a FUSE mount: `fuseblk` on
+  `/dev/sdX1`).
+- **Giving it back.** `disk_unshare` removes the nodes; the app then mounts the volumes it unmounted
+  (`StorageManager.mount`). It also happens when the container stops or the daemon says nobody holds the disk any
+  more: `DiskReturnService` looks at `disk_list` every 3 s while a drive is with Linux (the daemon cannot ask vold
+  to mount: vold has no socket and `vdc` has no such command), keeps the list of volumes in the app's preferences and
+  stops when none is left. A drive that was unplugged is only forgotten: vold mounts it by itself when it is
+  plugged in again.
+- **Unplug and clean-up.** The watcher (the process that also keeps `/media`) now also listens to the kernel's uevents
+  (`NETLINK_KOBJECT_UEVENT`, USB and block only, waits until they are quiet and looks once more 1.5 s later,
+  because ueventd removes the node meanwhile). It finds the nodes whose device went away by their link count:
+  the clone keeps the node's inode, which is unlinked when ueventd removes the node (`stat` of
+  `/proc/<init>/root/dev/...`, link count 0), and detaches them. For a disk that is held it also attaches the
+  partitions that appeared. A request tells the watcher through a marker file in `/data/linux` (inotify), and every
+  change of the nodes takes `flock` on `/data/linux`.
+- **Partition tables.** `BLKRRPART` needs the real root, so `fdisk`'s "re-reading the partition table failed" is
+  expected in a container. The watcher does what udev does: it keeps an inotify watch (`IN_CLOSE_WRITE`) on the node
+  of each held disk and, when a program closed it after writing, reads the table (`BLKRRPART` on the host's node);
+  the kernel's uevents then make the new partitions appear in the container. Not while a partition is in use.
+- **`mount` in the container.** The kernel lets a user namespace mount only file systems that opt in, so `mount` of
+  ext4, FAT or NTFS on `/dev/sdX1` does not work there, `mkfs`, `fsck` and `dd` do, and `ntfs-3g`, `exfatfs` and
+  other FUSE drivers mount (`/dev/fuse` is shared). Host trials (`--rootless`) share nothing (`unsupported`).
+
+### Window buttons
+
+GTK apps (Firefox, GNOME apps) draw their own title bar, and GNOME's default `button-layout` shows only close. The
+compositor handles minimize and maximize, so at every start (after `write_user_dirs`, in the container's init)
+`write_button_layout` gives them `appmenu:minimize,maximize,close`. What decides in GTK's sources (checked in
+`gdk/wayland/gdkscreen-wayland.c` and `gtk/gtksettings.c` of GTK 3.24, `gdk/wayland/gdksettings-wayland.c` and
+`gtk/gtksettings.c` of GTK 4):
+
+- GTK 3 and GTK 4 (4.14 to 4.20 checked) read `org.gnome.desktop.wm.preferences button-layout` from GSettings when
+  that schema is installed (through the settings portal instead when running sandboxed, which a container is not),
+  and answer `gtk-decoration-layout` with it at XSETTING priority, above `settings.ini` (which loads at DEFAULT
+  priority). GTK 4's development branch after 4.20 reads it only through the portal, which a container does not
+  have, so `settings.ini` counts there and in any GTK without the schema.
+- So two layers are written, and neither replaces something the person has: `~/.config/gtk-3.0/settings.ini` and
+  `~/.config/gtk-4.0/settings.ini` get `gtk-decoration-layout=...` under `[Settings]` unless the key is there (as
+  the person, `setfsuid`, like `user-dirs.dirs`; other keys of the file stay), and, when
+  `/usr/share/glib-2.0/schemas/org.gnome.desktop.wm.preferences.gschema.xml` exists, the schema's default is set with
+  `99-pc-containers.gschema.override` (written once, then `glib-compile-schemas` runs from the init, which waits for
+  it, at most 30 s). A schema default works with any GSettings backend (dconf, or none installed: GLib's memory
+  backend), and what the person set in dconf, or with GNOME Tweaks, still wins. Debian, Ubuntu, Fedora and Arch
+  install `glib-compile-schemas` with GLib, and each later schema install compiles the override in again.
+- A distro whose GLib has no `glib-compile-schemas` still has the `settings.ini` layer. Flatpak apps read their
+  settings through the settings portal and the runtime's own schemas, so they keep what their runtime gives.
+
 ### The app
 
 `core/` is plain Kotlin, tested on the host: the terminal emulator (`core/.../terminal/`: UTF-8 decoder, DEC-style
@@ -253,7 +333,8 @@ The app runs as `android.uid.system` (platform signed, privileged) because pc-co
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
-`create`, `start`, `stop`, `delete`, `rename`, `exec`, `android_shell`, `resize`, `apps`, `icon`, `stats`, progress events, fds by
+`create`, `start`, `stop`, `delete`, `rename`, `exec`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `usb_list`,
+`usb_share`, `usb_unshare`, `disk_list`, `disk_share`, `disk_unshare`, progress events, fds by
 `SCM_RIGHTS`, error codes. Change it only together with `containerd/src/server.c`, `ContainerClient.kt` and this
 README.
 
@@ -317,6 +398,17 @@ carry them (check `ls -Z /mnt/media_rw`; file systems without a `genfscon` label
   (the access to the files on the drives), and none of those types may be in the neverallows of `app_neverallows`
   or `coredomain` for it.
 
+The USB devices and drives (see USB devices and drives) add, as `allow` rules in `pc_containerd.te` (none is in an
+AOSP neverallow): `search` and `getattr` on the folders of `usb_device`, `block_device` and `vold_device`, `getattr` on
+`/dev/bus/usb/*` (`usb_device`), on `/dev/block/sdX` (`block_device`) and on vold's nodes (`vold_device`), which is all
+`open_tree` of a node needs; the netlink socket of kernel uevents (`netlink_kobject_uevent_socket`); and the marker
+file in `/data/linux` (`pc_linux_data_file`). An enforcing build also needs `mounton` on the container's tmpfs files
+and folders, `lock` on `/data/linux`, `watch` on the marker, read of sysfs (`/sys/bus/usb/devices`, `/sys/block`)
+and, to read a partition table again, `open` and `ioctl` (`BLKRRPART`) on `block_device` and `vold_device` nodes,
+which `domain.te` forbids to every domain but init, kernel and recovery: that watcher needs a domain of its own that is
+not a coredomain. The app's side (`MOUNT_UNMOUNT_FILESYSTEMS`) is a privileged permission of the platform-signed
+priv-app; `system_app` already has the binder call into vold.
+
 ## Kernel
 
 The kernel has what this needs: user, pid, mount, UTS, IPC and cgroup namespaces, cgroup v2 with memory and pids,
@@ -327,7 +419,8 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
 ## Limits
 
 - **Not built with Soong or run on a device yet**: the host tests, a rootless host trial with Alpine, a syntax
-  check of the daemon against bionic's headers and the app's host typecheck have run.
+  check of the daemon against bionic's headers and the app's host typecheck have run (the typecheck needs a previous
+  build's jars). The USB devices and drives, and the window buttons, were written after those runs.
 - **Root shells on the host trial only.** As a normal user only container root is mapped, so the person's
   account is exercised on the device only.
 - **External storage** is attached by a watcher process of the daemon (see External storage), written against
@@ -335,6 +428,15 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
   the mount table of the daemon's namespace (whether vold's mounts reach it) are for a device to confirm.
 - **Storage without id-mapped mounts** (old kernel, a file system without support) is bound as is: its files
   show as `nobody` and the container user cannot write them.
+- **USB devices and drives** are written against the kernel's sources and not run on a device: the id-mapped clone
+  of a device node (that tmpfs takes it, that the container's user and root open it), the uevents and the unlink
+  detection, `StorageManager.unmount` and `mount` for the volumes of a USB disk, and the drive coming back when a
+  container stops are for a device to confirm. `mount` of kernel file systems does not work in a container (FUSE
+  drivers do); sharing a device ends at unplug, a new address is a new sharing; a drive comes back to Android when
+  the person gives it back or the container stops, within about 3 s while the app's service runs (Android may
+  stop it; opening Terminal starts it again).
+- **Window buttons** are written at every start only when missing; a GTK app started before the container's
+  first start after this change shows the old layout until restarted.
 - **Name servers** are written at start; a network change while the container runs keeps the old ones until it
   restarts.
 - **`/dev/snd`** is shared, but its nodes are `0660 system:audio`: the container's uids cannot open them, and
