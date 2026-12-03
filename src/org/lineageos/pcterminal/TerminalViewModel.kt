@@ -27,9 +27,11 @@ import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.ImageIndex
 import org.lineageos.pcterminal.core.Names
 import org.lineageos.pcterminal.core.Tabs
+import org.lineageos.pcterminal.core.UsbDevice
+import org.lineageos.pcterminal.core.UsbDisk
 import org.lineageos.pcterminal.core.valueOrNull
 
-enum class Page { LOADING, PICKER, INSTALL, MANAGE, TERMINAL }
+enum class Page { LOADING, PICKER, INSTALL, MANAGE, DEVICES, TERMINAL }
 
 sealed interface Catalog {
     data object Loading : Catalog
@@ -56,6 +58,8 @@ data class TerminalUi(
     val busy: Set<String> = emptySet(),
     /** The PC's administrators get a shell on Android itself. */
     val canOpenAndroidShell: Boolean = false,
+    val usbDevices: List<UsbDevice> = emptyList(),
+    val usbDisks: List<UsbDisk> = emptyList(),
 )
 
 /** The tab of the Android shell: no container can have this name (they are lower case). */
@@ -72,12 +76,15 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     private val installer = Installer(application.cacheDir)
     private var lastSize = DEFAULT_ROWS to DEFAULT_COLS
     private var usageJob: Job? = null
+    private var devicesJob: Job? = null
+    private val handoff = DiskHandoff.of(application)
     private val cpuReadings = mutableMapOf<String, CpuReading>()
 
     val userName: String = Names.buildUserName(application.getSystemService(UserManager::class.java)?.userName.orEmpty())
 
     init {
         viewModelScope.launch(Dispatchers.IO) { onLaunch() }
+        DiskReturnService.start(application)
     }
 
     private fun onLaunch() {
@@ -93,6 +100,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     fun show(page: Page) {
         state.update { it.copy(page = page, error = null) }
         if (page == Page.MANAGE) watchUsage() else stopUsage()
+        if (page == Page.DEVICES) watchDevices() else stopDevices()
     }
 
     fun showInstall() {
@@ -264,6 +272,73 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         state.update { it.copy(usage = usage) }
     }
 
+    // ---- USB devices and drives ----------------------------------------------------------
+
+    fun showDevices() = show(Page.DEVICES)
+
+    private fun watchDevices() {
+        if (devicesJob?.isActive == true) return
+        devicesJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                readDevices()
+                delay(DEVICES_EVERY_MS)
+            }
+        }
+    }
+
+    private fun stopDevices() {
+        devicesJob?.cancel()
+        devicesJob = null
+    }
+
+    private fun readDevices() {
+        val devices = DaemonConnection.withClient { it.usbDevices() }.valueOrNull()
+        val disks = DaemonConnection.withClient { it.usbDisks() }.valueOrNull()
+        state.update { it.copy(usbDevices = devices ?: it.usbDevices, usbDisks = disks ?: it.usbDisks) }
+    }
+
+    fun shareUsbDevice(container: String, device: UsbDevice) =
+        runDeviceAction(container) { client -> startThen(client, container) { client.shareUsbDevice(container, device) } }
+
+    fun unshareUsbDevice(container: String, device: UsbDevice) =
+        runDeviceAction(container) { client -> client.unshareUsbDevice(container, device) }
+
+    /** Android lets go of the drive, then the container gets the whole disk; the drive comes back if that fails. */
+    fun giveDisk(container: String, disk: UsbDisk) = runDeviceAction(container) { client ->
+        startThen(client, container) {
+            if (!handoff.release(disk.name)) {
+                handoff.giveBack(disk.name)
+                DaemonResult.Failed(ContainerError.UNMOUNT_FAILED)
+            } else {
+                client.shareDisk(container, disk.name).also { result ->
+                    if (result is DaemonResult.Ok) handoff.confirm(disk.name) else handoff.giveBack(disk.name)
+                    DiskReturnService.start(getApplication())
+                }
+            }
+        }
+    }
+
+    fun takeDisk(container: String, disk: UsbDisk) = runDeviceAction(container) { client ->
+        client.unshareDisk(container, disk.name).also { if (it is DaemonResult.Ok) handoff.giveBack(disk.name) }
+    }
+
+    /** Sharing needs a running container: a stopped one starts first, with the network's name servers. */
+    private fun startThen(client: ContainerClient<FileDescriptor>, container: String, action: () -> DaemonResult<Unit>): DaemonResult<Unit> {
+        val started = client.start(container, findDnsServers(getApplication()))
+        return if (started is DaemonResult.Failed) DaemonResult.Failed(started.error) else action()
+    }
+
+    private fun runDeviceAction(container: String, action: (ContainerClient<FileDescriptor>) -> DaemonResult<Unit>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            withBusy(container) {
+                val result = DaemonConnection.withClient(action)
+                if (result is DaemonResult.Failed) state.update { it.copy(error = result.error) }
+                readDevices()
+                reloadContainers()
+            }
+        }
+    }
+
     // ---- install -------------------------------------------------------------------------
 
     fun suggestName(image: DistroImage): String = Names.suggestContainerName(image.distro, state.value.containers.map { it.name }.toSet())
@@ -299,6 +374,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         const val DEFAULT_ROWS = 24
         const val DEFAULT_COLS = 80
         const val USAGE_EVERY_MS = 2_000L
+        const val DEVICES_EVERY_MS = 2_000L
     }
 }
 

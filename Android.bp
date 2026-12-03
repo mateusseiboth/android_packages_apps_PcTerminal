@@ -52,5 +52,15 @@ android_app {
         optimize: true,
         shrink_resources: true,
     },
-    required: ["pc-containerd"],
+    required: [
+        "pc-containerd",
+        "privapp-permissions-pcterminal.xml",
+    ],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-pcterminal.xml",
+    src: "etc/privapp-permissions-pcterminal.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
 }

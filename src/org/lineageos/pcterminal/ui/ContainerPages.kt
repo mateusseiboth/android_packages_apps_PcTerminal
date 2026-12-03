@@ -98,6 +98,7 @@ fun PickerPage(ui: TerminalUi, viewModel: TerminalViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = viewModel::showInstall) { Text(stringResource(R.string.action_install)) }
                 OutlinedButton(onClick = { viewModel.show(org.lineageos.pcterminal.Page.MANAGE) }) { Text(stringResource(R.string.action_manage)) }
+                OutlinedButton(onClick = viewModel::showDevices) { Text(stringResource(R.string.action_devices)) }
                 if (ui.canOpenAndroidShell) {
                     OutlinedButton(onClick = viewModel::openAndroidShell) { Text(stringResource(R.string.action_android_shell)) }
                 }

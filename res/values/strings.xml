@@ -64,4 +64,26 @@
     <string name="error_exists">This name is in use. Choose another one.</string>
     <string name="error_bad_name">Use lowercase letters, numbers and hyphens.</string>
     <string name="error_generic">Something went wrong. Try again.</string>
+    <string name="action_devices">USB devices</string>
+    <string name="action_share_with">Share with %1$s</string>
+    <string name="action_stop_sharing">Stop sharing</string>
+    <string name="action_give_disk">Give to %1$s</string>
+    <string name="action_give_back">Give back to Android</string>
+    <string name="devices_title">USB devices and drives</string>
+    <string name="devices_no_containers">Install a distribution to share devices with it.</string>
+    <string name="devices_usb_heading">Devices</string>
+    <string name="devices_empty">No USB devices connected.</string>
+    <string name="devices_drives_heading">Drives</string>
+    <string name="devices_drives_empty">No USB drives connected.</string>
+    <string name="device_ids">%1$s, USB %2$d/%3$d</string>
+    <string name="device_shared">Shared with %1$s.</string>
+    <string name="device_android_drive">Android is using this drive. Give it to Linux under Drives.</string>
+    <string name="disk_summary">%1$s, %2$s</string>
+    <string name="disk_partitions">Partitions: %1$s</string>
+    <string name="disk_android">Mounted in Android. Giving it to Linux unmounts it first.</string>
+    <string name="disk_held">Whole disk in %1$s.</string>
+    <string name="error_no_device">The device is gone. Plug it in again.</string>
+    <string name="error_busy">Still in use. Unmount the drive in the container, or close what uses it, and try again.</string>
+    <string name="error_share">The device could not be shared. Try again.</string>
+    <string name="error_unmount">Android could not let go of the drive. Close the apps that use it and try again.</string>
 </resources>

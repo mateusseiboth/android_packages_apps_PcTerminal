@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,7 +40,7 @@ import org.lineageos.pcterminal.TerminalViewModel
 @Composable
 fun TerminalApp(viewModel: TerminalViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
-    BackHandler(enabled = ui.page == Page.INSTALL || ui.page == Page.MANAGE, onBack = viewModel::onBack)
+    BackHandler(enabled = ui.page in BACK_PAGES, onBack = viewModel::onBack)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxSize()) {
             TopBar(ui, viewModel)
@@ -48,11 +49,14 @@ fun TerminalApp(viewModel: TerminalViewModel) {
     }
 }
 
+private val BACK_PAGES = setOf(Page.INSTALL, Page.MANAGE, Page.DEVICES)
+
 private val PAGES: Map<Page, @Composable (TerminalUi, TerminalViewModel) -> Unit> = mapOf(
     Page.LOADING to { _, _ -> Loading() },
     Page.PICKER to { ui, vm -> PickerPage(ui, vm) },
     Page.INSTALL to { ui, vm -> InstallPage(ui, vm) },
     Page.MANAGE to { ui, vm -> ManagePage(ui, vm) },
+    Page.DEVICES to { ui, vm -> DevicesPage(ui, vm) },
     Page.TERMINAL to { ui, vm -> TerminalPage(ui, vm) },
 )
 
@@ -71,6 +75,7 @@ private fun TopBar(ui: TerminalUi, viewModel: TerminalViewModel) {
             Icon(Icons.Default.Add, stringResource(R.string.action_new_tab))
         }
         IconButton(onClick = { viewModel.show(Page.MANAGE) }) { Icon(Icons.Default.Tune, stringResource(R.string.action_manage)) }
+        IconButton(onClick = viewModel::showDevices) { Icon(Icons.Default.Usb, stringResource(R.string.action_devices)) }
         IconButton(onClick = viewModel::showInstall) { Icon(Icons.Default.Download, stringResource(R.string.action_install)) }
     }
 }

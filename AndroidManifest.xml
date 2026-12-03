@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Terminal: Linux containers on the PC. Runs as android.uid.system: pc-containerd only answers root and
-     the system uid of each user, and acts on that user's containers. -->
+     the system uid of each user, and acts on that user's containers; vold's volumes are unmounted and mounted
+     through StorageManager. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.lineageos.pcterminal"
     android:sharedUserId="android.uid.system">
@@ -9,6 +10,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The name servers of the active network go into the container. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- vold lets go of a USB drive before a container gets the whole disk, and mounts it again afterwards. -->
+    <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
 
     <application
         android:label="@string/app_name"
@@ -33,5 +36,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Gives the drives back to Android once no container holds them. -->
+        <service
+            android:name=".DiskReturnService"
+            android:exported="false" />
     </application>
 </manifest>

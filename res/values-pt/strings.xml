@@ -64,4 +64,26 @@
     <string name="error_exists">Este nome já está em uso. Escolha outro.</string>
     <string name="error_bad_name">Use letras minúsculas, números e hífens.</string>
     <string name="error_generic">Algo deu errado. Tente de novo.</string>
+    <string name="action_devices">Dispositivos USB</string>
+    <string name="action_share_with">Compartilhar com %1$s</string>
+    <string name="action_stop_sharing">Parar de compartilhar</string>
+    <string name="action_give_disk">Entregar a %1$s</string>
+    <string name="action_give_back">Devolver ao Android</string>
+    <string name="devices_title">Dispositivos e unidades USB</string>
+    <string name="devices_no_containers">Instale uma distribuição para compartilhar dispositivos com ela.</string>
+    <string name="devices_usb_heading">Dispositivos</string>
+    <string name="devices_empty">Nenhum dispositivo USB conectado.</string>
+    <string name="devices_drives_heading">Unidades</string>
+    <string name="devices_drives_empty">Nenhuma unidade USB conectada.</string>
+    <string name="device_ids">%1$s, USB %2$d/%3$d</string>
+    <string name="device_shared">Compartilhado com %1$s.</string>
+    <string name="device_android_drive">O Android está usando esta unidade. Entregue-a ao Linux em Unidades.</string>
+    <string name="disk_summary">%1$s, %2$s</string>
+    <string name="disk_partitions">Partições: %1$s</string>
+    <string name="disk_android">Montada no Android. Ao entregar ao Linux, ela é desmontada antes.</string>
+    <string name="disk_held">Disco inteiro em %1$s.</string>
+    <string name="error_no_device">O dispositivo não está mais aqui. Conecte-o de novo.</string>
+    <string name="error_busy">Ainda em uso. Desmonte a unidade no contêiner, ou feche o que a usa, e tente de novo.</string>
+    <string name="error_share">Não foi possível compartilhar o dispositivo. Tente de novo.</string>
+    <string name="error_unmount">O Android não conseguiu soltar a unidade. Feche os apps que a usam e tente de novo.</string>
 </resources>

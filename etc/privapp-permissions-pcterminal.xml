@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Privileged permissions of Terminal (PcTerminal, system_ext priv-app, android.uid.system). -->
+<permissions>
+    <privapp-permissions package="org.lineageos.pcterminal">
+        <permission name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
+    </privapp-permissions>
+</permissions>
