@@ -1,15 +1,21 @@
 #define _GNU_SOURCE
 #include "container_files.h"
 
+#include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
+#include <string.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/fsuid.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "accounts.h"
 #include "ids.h"
+#include "sys_compat.h"
 #include "util.h"
 
 #define ACCOUNT_FILE_MAX (1 << 20)
@@ -177,6 +183,146 @@ void write_user_dirs(const struct container_files *f)
 	int old_uid = setfsuid(CONTAINER_USER_ID), old_gid = setfsgid(CONTAINER_USER_ID);
 	if (!make_dirs(dir, 0755) || !stat(dir, &st))
 		save_text_file(path, USER_DIRS, 0644);
+	setfsuid((uid_t)old_uid);
+	setfsgid((gid_t)old_gid);
+}
+
+/* ---- window buttons --------------------------------------------------------------------- */
+
+/* GTK apps draw their own title bar, and GNOME's default layout has only the close button. The compositor
+ * handles minimize and maximize, so the apps get all three. What decides, from GTK's sources:
+ *  - GTK 3 and GTK 4 (4.14 to 4.20 checked) on Wayland read `org.gnome.desktop.wm.preferences button-layout`
+ *    from GSettings when that schema is installed, and it beats settings.ini (the Wayland backend answers
+ *    gtk-decoration-layout at XSETTING priority, settings.ini is only at DEFAULT priority);
+ *  - without the schema (and in GTK 4's development branch, whose Wayland backend reads it only through the
+ *    settings portal that a container does not have) `gtk-decoration-layout` of settings.ini is what counts;
+ *  - a value the person set in dconf wins over any default, and a settings.ini key they wrote is kept. */
+#define BUTTON_LAYOUT "appmenu:minimize,maximize,close"
+#define LAYOUT_KEY "gtk-decoration-layout"
+#define SCHEMAS_DIR "usr/share/glib-2.0/schemas"
+#define SCHEMA_FILE "org.gnome.desktop.wm.preferences.gschema.xml"
+#define OVERRIDE_FILE "99-pc-containers.gschema.override"
+#define COMPILE_WAIT_MS 30000
+#define COMPILE_STEP_MS 50
+
+static const char LAYOUT_LINE[] = LAYOUT_KEY "=" BUTTON_LAYOUT "\n";
+static const char GTK_DIRS[][12] = { "gtk-3.0", "gtk-4.0" };
+static const char SCHEMA_OVERRIDE[] = "[org.gnome.desktop.wm.preferences]\nbutton-layout='" BUTTON_LAYOUT "'\n";
+static const char *const COMPILERS[] = { "/usr/bin/glib-compile-schemas", "/bin/glib-compile-schemas", "/usr/local/bin/glib-compile-schemas" };
+
+/* The settings.ini text already names the key (a comment line does not count). */
+static int has_layout_key(const char *text)
+{
+	for (const char *line = text; line && *line; line = strchr(line, '\n'), line = line ? line + 1 : NULL) {
+		const char *p = line + strspn(line, " \t");
+		if (!strncmp(p, LAYOUT_KEY, sizeof LAYOUT_KEY - 1) && p[sizeof LAYOUT_KEY - 1 + strspn(p + sizeof LAYOUT_KEY - 1, " \t")] == '=')
+			return 1;
+	}
+	return 0;
+}
+
+/* The file's text with the key under [Settings] (made when missing); the other lines stay as they are. */
+static char *build_settings_ini(const char *old)
+{
+	size_t cap = strlen(old) + sizeof LAYOUT_LINE + 32;
+	char *out = malloc(cap);
+	const char *header = NULL;
+	if (!out)
+		return NULL;
+	for (const char *line = old; line && *line && !header; line = strchr(line, '\n'), line = line ? line + 1 : NULL)
+		header = !strncmp(line + strspn(line, " \t"), "[Settings]", 10) ? line : NULL;
+	if (!header) {
+		snprintf(out, cap, "%s%s[Settings]\n%s", old, *old && old[strlen(old) - 1] != '\n' ? "\n" : "", LAYOUT_LINE);
+		return out;
+	}
+	const char *after = strchr(header, '\n');
+	after = after ? after + 1 : header + strlen(header);
+	snprintf(out, cap, "%.*s%s%s%s", (int)(after - old), old, after > old && after[-1] != '\n' ? "\n" : "", LAYOUT_LINE, after);
+	return out;
+}
+
+static void write_gtk_settings(const struct container_files *f, const char *gtk_dir)
+{
+	static char old[1 << 16];
+	char dir[PATH_MAX], path[PATH_MAX + 32];
+	snprintf(dir, sizeof dir, "%s/home/%s/.config/%s", f->root, f->user, gtk_dir);
+	snprintf(path, sizeof path, "%s/settings.ini", dir);
+	if (read_text_file(path, old, sizeof old))
+		old[0] = 0;
+	if (has_layout_key(old) || make_dirs(dir, 0755))
+		return;
+	char *text = build_settings_ini(old);
+	if (text)
+		save_text_file(path, text, 0644);
+	free(text);
+}
+
+/* Runs a program to its end for at most COMPILE_WAIT_MS, with nothing of the init's descriptors. */
+static void run_and_wait(const char *program, char *const *argv)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		int null = open("/dev/null", O_RDWR);
+		for (int fd = 0; null >= 0 && fd < 3; fd++)
+			dup2(null, fd);
+		syscall(SYS_close_range, 3, ~0U, 0);
+		execv(program, argv);
+		_exit(127);
+	}
+	for (int waited = 0; pid > 0 && waited < COMPILE_WAIT_MS; waited += COMPILE_STEP_MS) {
+		struct timespec step = { 0, COMPILE_STEP_MS * 1000 * 1000 };
+		if (waitpid(pid, NULL, WNOHANG) == pid)
+			return;
+		nanosleep(&step, NULL);
+	}
+	if (pid > 0) {
+		kill(pid, SIGKILL);
+		waitpid(pid, NULL, 0);
+	}
+}
+
+static void compile_schemas(const struct container_files *f)
+{
+	char dir[] = "/" SCHEMAS_DIR;
+	char *argv[] = { "glib-compile-schemas", dir, NULL };
+	if (*f->root)
+		return; /* the host tests write below a folder and run nothing */
+	for (size_t i = 0; i < sizeof COMPILERS / sizeof *COMPILERS; i++) {
+		if (access(COMPILERS[i], X_OK))
+			continue;
+		run_and_wait(COMPILERS[i], argv);
+		return;
+	}
+}
+
+/* A schema default, not a user setting: what the person or GNOME Tweaks put in dconf is still what GSettings
+ * returns. Written once, and only when the schema is there (the compiler rejects an override of a missing one);
+ * it is compiled in, and every later schema install compiles it in again. */
+static void write_schema_override(const struct container_files *f)
+{
+	char path[PATH_MAX];
+	struct stat st;
+	snprintf(path, sizeof path, "%s/" SCHEMAS_DIR "/" SCHEMA_FILE, f->root);
+	if (stat(path, &st))
+		return;
+	snprintf(path, sizeof path, "%s/" SCHEMAS_DIR "/" OVERRIDE_FILE, f->root);
+	if (!access(path, F_OK) || save_text_file(path, SCHEMA_OVERRIDE, 0644))
+		return;
+	compile_schemas(f);
+}
+
+/* Written as the container's user (fsuid) for the settings.ini files, as root for the schema default. */
+void write_button_layout(const struct container_files *f)
+{
+	char home[PATH_MAX];
+	struct stat st;
+	write_schema_override(f);
+	snprintf(home, sizeof home, "%s/home/%s", f->root, f->user);
+	if (stat(home, &st) || !S_ISDIR(st.st_mode))
+		return;
+	int old_uid = setfsuid(CONTAINER_USER_ID), old_gid = setfsgid(CONTAINER_USER_ID);
+	for (size_t i = 0; i < sizeof GTK_DIRS / sizeof *GTK_DIRS; i++)
+		write_gtk_settings(f, GTK_DIRS[i]);
 	setfsuid((uid_t)old_uid);
 	setfsgid((gid_t)old_gid);
 }
