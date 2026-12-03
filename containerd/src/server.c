@@ -15,11 +15,13 @@
 #include "accounts.h"
 #include "cgroup.h"
 #include "desktop.h"
+#include "devices.h"
 #include "ids.h"
 #include "inroot.h"
 #include "json.h"
 #include "media.h"
 #include "mounts.h"
+#include "nodes.h"
 #include "runtime.h"
 #include "session.h"
 #include "store.h"
@@ -62,6 +64,9 @@ static const char *const DEFAULT_MESSAGES[][2] = {
 	{ "no_fd", "the request needs an fd" },	  { "bad_archive", "the stream is not a tar archive" },
 	{ "no_space", "the disk is full" },		  { "start_failed", "the container could not start" },
 	{ "exec_failed", "the command could not run" },	  { "no_icon", "no icon file" },
+	{ "not_running", "the container is not running" }, { "no_device", "no such device" },
+	{ "busy", "the device is in use" },		  { "share_failed", "the device could not be given to the container" },
+	{ "unsupported", "this system cannot share devices" },
 	{ "io", "the daemon could not finish" },
 };
 
@@ -820,6 +825,308 @@ static const char *handle_stats(struct request *q)
 	return NULL;
 }
 
+/* ---- USB devices and disks -------------------------------------------------------------- */
+
+/* The container of this user that holds the node, or NULL. */
+static const char *find_holder_name(const struct request *q, const struct node_holder *holders, int count, const char *path)
+{
+	for (int i = 0; i < count; i++)
+		if (holders[i].user == q->user && !strcmp(holders[i].path, path))
+			return holders[i].container;
+	return NULL;
+}
+
+static int is_node_held(const struct node_holder *holders, int count, const char *path)
+{
+	for (int i = 0; i < count; i++)
+		if (!strcmp(holders[i].path, path))
+			return 1;
+	return 0;
+}
+
+/* The container's init for a request that changes its nodes; the device must be shareable on this system. */
+static const char *find_share_target(struct request *q, struct container *c, int *init)
+{
+	const char *error = find_named(q, "name", c);
+	if (error)
+		return error;
+	if (!q->s->env->sys || q->s->env->is_rootless)
+		return "unsupported";
+	*init = find_running_init(q, c->name);
+	return *init > 0 ? NULL : "not_running";
+}
+
+static int sync_one_node(const struct request *q, int init, unsigned id_base, const struct node_spec *attach, int attach_count,
+			 const char *const *detach, int detach_count)
+{
+	struct media_spec spec = { init, id_base };
+	int lock = lock_nodes(q->s->env);
+	int failed = lock < 0 || q->s->ops->sync_nodes(q->s->env, &spec, attach, attach_count, detach, detach_count);
+	if (lock >= 0)
+		close(lock);
+	notify_nodes_changed(q->s->env);
+	return failed;
+}
+
+/* Android has a file system of one of the device's disks mounted. */
+static int is_device_in_use(const struct sys_env *env, const struct usb_device *d, const char *mountinfo)
+{
+	static struct usb_disk disks[DISKS_MAX];
+	int n = list_usb_disks(env, disks, DISKS_MAX);
+	for (int i = 0; i < n; i++)
+		if (is_disk_of_device(&disks[i], d) && is_disk_mounted(mountinfo, &disks[i]))
+			return 1;
+	return 0;
+}
+
+static int is_device_disk_held(const struct sys_env *env, const struct usb_device *d, const struct node_holder *holders, int count)
+{
+	static struct usb_disk disks[DISKS_MAX];
+	char path[NODE_PATH_MAX];
+	int n = list_usb_disks(env, disks, DISKS_MAX);
+	for (int i = 0; i < n; i++) {
+		snprintf(path, sizeof path, "/dev/%.15s", disks[i].name);
+		if (is_disk_of_device(&disks[i], d) && is_node_held(holders, count, path))
+			return 1;
+	}
+	return 0;
+}
+
+static const char *handle_usb_list(struct request *q)
+{
+	static struct usb_device devices[USB_DEVICES_MAX];
+	static struct node_holder holders[HOLDERS_MAX];
+	static char mountinfo[MOUNTINFO_MAX];
+	char path[NODE_PATH_MAX];
+	int n = list_usb_devices(q->s->env, devices, USB_DEVICES_MAX), held = find_node_holders(q->s, holders, HOLDERS_MAX);
+	if (read_host_mountinfo(q->s->env, mountinfo, sizeof mountinfo))
+		mountinfo[0] = 0;
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key(&w, "devices");
+	jw_begin_array(&w);
+	for (int i = 0; i < n; i++) {
+		build_usb_node_path(devices[i].bus, devices[i].dev, path, sizeof path);
+		jw_begin_object(&w);
+		jw_key_int(&w, "bus", devices[i].bus);
+		jw_key_int(&w, "dev", devices[i].dev);
+		jw_key_string(&w, "vendor", devices[i].vendor);
+		jw_key_string(&w, "product", devices[i].product);
+		jw_key_string(&w, "name", devices[i].name);
+		jw_key_bool(&w, "storage", devices[i].is_storage);
+		jw_key_bool(&w, "android_mounted", is_device_in_use(q->s->env, &devices[i], mountinfo));
+		jw_key_string_or_null(&w, "container", find_holder_name(q, holders, held, path));
+		jw_end_object(&w);
+	}
+	jw_end_array(&w);
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
+static int read_usb_address(const struct request *q, long long *bus, long long *dev)
+{
+	return json_int(q->j, "bus", bus) || json_int(q->j, "dev", dev) || *bus < 1 || *bus > 999 || *dev < 1 || *dev > 999;
+}
+
+static const char *handle_usb_share(struct request *q)
+{
+	static struct node_holder holders[HOLDERS_MAX];
+	static char mountinfo[MOUNTINFO_MAX];
+	struct container c;
+	struct usb_device d;
+	char path[NODE_PATH_MAX], source[PATH_MAX];
+	long long bus = 0, dev = 0;
+	int init = 0;
+	const char *error = find_share_target(q, &c, &init);
+	if (error)
+		return error;
+	if (read_usb_address(q, &bus, &dev))
+		return fail(q, "bad_request", "bus and dev are numbers from 1 to 999");
+	if (find_usb_device(q->s->env, (int)bus, (int)dev, &d))
+		return "no_device";
+	build_usb_node_path(d.bus, d.dev, path, sizeof path);
+	snprintf(source, sizeof source, "%s%s", q->s->env->dev, path + 4);
+	int held = find_node_holders(q->s, holders, HOLDERS_MAX);
+	const char *holder = find_holder_name(q, holders, held, path);
+	if (holder && !strcmp(holder, c.name)) {
+		send_ok(q);
+		return NULL;
+	}
+	/* Android's file systems and the containers' disks are not to be shared from under their owners. */
+	if (read_host_mountinfo(q->s->env, mountinfo, sizeof mountinfo))
+		mountinfo[0] = 0;
+	if (is_node_held(holders, held, path) || is_device_in_use(q->s->env, &d, mountinfo) || is_device_disk_held(q->s->env, &d, holders, held))
+		return "busy";
+	struct node_spec node = { source, path };
+	if (sync_one_node(q, init, c.id_base, &node, 1, NULL, 0))
+		return "share_failed";
+	send_ok(q);
+	return NULL;
+}
+
+static const char *handle_usb_unshare(struct request *q)
+{
+	static struct node_holder holders[HOLDERS_MAX];
+	struct container c;
+	char path[NODE_PATH_MAX];
+	long long bus = 0, dev = 0;
+	int init = 0;
+	const char *error = find_share_target(q, &c, &init);
+	if (error && strcmp(error, "not_running"))
+		return error;
+	if (read_usb_address(q, &bus, &dev))
+		return fail(q, "bad_request", "bus and dev are numbers from 1 to 999");
+	build_usb_node_path((int)bus, (int)dev, path, sizeof path);
+	int held = find_node_holders(q->s, holders, HOLDERS_MAX);
+	const char *holder = find_holder_name(q, holders, held, path);
+	if (!error && holder && !strcmp(holder, c.name)) {
+		const char *detach[] = { path };
+		if (sync_one_node(q, init, c.id_base, NULL, 0, detach, 1))
+			return "share_failed";
+	}
+	send_ok(q);
+	return NULL;
+}
+
+static void write_disk(struct jw *w, const struct usb_disk *d, int is_mounted, const char *holder)
+{
+	jw_begin_object(w);
+	jw_key_string(w, "name", d->name);
+	jw_key_int(w, "bytes", (long long)d->bytes);
+	jw_key_string(w, "model", d->model);
+	jw_key(w, "partitions");
+	jw_begin_array(w);
+	for (int i = 0; i < d->part_count; i++)
+		jw_string(w, d->parts[i].name);
+	jw_end_array(w);
+	jw_key_bool(w, "android_mounted", is_mounted);
+	jw_key_string_or_null(w, "container", holder);
+	jw_end_object(w);
+}
+
+static const char *handle_disk_list(struct request *q)
+{
+	static struct usb_disk disks[DISKS_MAX];
+	static struct node_holder holders[HOLDERS_MAX];
+	static char mountinfo[MOUNTINFO_MAX];
+	char path[NODE_PATH_MAX];
+	int n = list_usb_disks(q->s->env, disks, DISKS_MAX), held = find_node_holders(q->s, holders, HOLDERS_MAX);
+	if (read_host_mountinfo(q->s->env, mountinfo, sizeof mountinfo))
+		mountinfo[0] = 0;
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key(&w, "disks");
+	jw_begin_array(&w);
+	for (int i = 0; i < n; i++) {
+		snprintf(path, sizeof path, "/dev/%.15s", disks[i].name);
+		write_disk(&w, &disks[i], is_disk_mounted(mountinfo, &disks[i]), find_holder_name(q, holders, held, path));
+	}
+	jw_end_array(&w);
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
+struct disk_nodes {
+	struct node_spec specs[DISK_PARTS_MAX + 1];
+	char sources[DISK_PARTS_MAX + 1][PATH_MAX];
+	char targets[DISK_PARTS_MAX + 1][NODE_PATH_MAX];
+	int count;
+};
+
+/* The disk and its partitions as nodes to attach: /dev/block/sda on the host, /dev/sda in the container. */
+static void build_disk_nodes(const struct sys_env *env, const struct usb_disk *d, struct disk_nodes *out)
+{
+	out->count = 0;
+	for (int i = 0; i <= d->part_count; i++) {
+		const char *name = i ? d->parts[i - 1].name : d->name;
+		snprintf(out->sources[out->count], PATH_MAX, "%s/block/%s", env->dev, name);
+		snprintf(out->targets[out->count], NODE_PATH_MAX, "/dev/%s", name);
+		if (access(out->sources[out->count], F_OK))
+			continue;
+		out->specs[out->count] = (struct node_spec){ out->sources[out->count], out->targets[out->count] };
+		out->count++;
+	}
+}
+
+static int is_disk_held(const struct node_holder *holders, int count, const char *disk)
+{
+	for (int i = 0; i < count; i++)
+		if (is_node_of_disk(holders[i].path, disk))
+			return 1;
+	return 0;
+}
+
+static int is_disk_held_by(const struct request *q, const struct node_holder *holders, int count, const char *disk, const char *name)
+{
+	for (int i = 0; i < count; i++)
+		if (holders[i].user == q->user && !strcmp(holders[i].container, name) && is_node_of_disk(holders[i].path, disk))
+			return 1;
+	return 0;
+}
+
+static const char *handle_disk_share(struct request *q)
+{
+	static struct node_holder holders[HOLDERS_MAX];
+	static char mountinfo[MOUNTINFO_MAX];
+	static struct disk_nodes nodes;
+	struct container c;
+	struct usb_disk d;
+	int init = 0;
+	const char *disk = json_string(q->j, "disk");
+	const char *error = find_share_target(q, &c, &init);
+	if (error)
+		return error;
+	if (!disk || !is_disk_name(disk))
+		return fail(q, "bad_request", "disk is a name such as sda");
+	if (find_usb_disk(q->s->env, disk, &d))
+		return "no_device";
+	int held = find_node_holders(q->s, holders, HOLDERS_MAX);
+	if (is_disk_held_by(q, holders, held, disk, c.name)) {
+		send_ok(q);
+		return NULL;
+	}
+	/* Two systems never have the same file system mounted: Android lets go of the disk first. */
+	if (read_host_mountinfo(q->s->env, mountinfo, sizeof mountinfo))
+		mountinfo[0] = 0;
+	if (is_disk_held(holders, held, disk) || is_disk_mounted(mountinfo, &d))
+		return "busy";
+	build_disk_nodes(q->s->env, &d, &nodes);
+	if (!nodes.count || sync_one_node(q, init, c.id_base, nodes.specs, nodes.count, NULL, 0))
+		return "share_failed";
+	send_ok(q);
+	return NULL;
+}
+
+static const char *handle_disk_unshare(struct request *q)
+{
+	static struct node_holder holders[HOLDERS_MAX];
+	static char mountinfo[MOUNTINFO_MAX];
+	static char paths[NODES_MAX][NODE_PATH_MAX];
+	const char *detach[NODES_MAX];
+	struct container c;
+	int init = 0, count = 0;
+	const char *disk = json_string(q->j, "disk");
+	const char *error = find_share_target(q, &c, &init);
+	if (error && strcmp(error, "not_running"))
+		return error;
+	if (!disk || !is_disk_name(disk))
+		return fail(q, "bad_request", "disk is a name such as sda");
+	int held = find_node_holders(q->s, holders, HOLDERS_MAX);
+	for (int i = 0; !error && i < held; i++)
+		if (holders[i].user == q->user && !strcmp(holders[i].container, c.name) && is_node_of_disk(holders[i].path, disk)) {
+			snprintf(paths[count], NODE_PATH_MAX, "%s", holders[i].path);
+			detach[count] = paths[count];
+			count++;
+		}
+	/* A file system the container mounted on it (a FUSE driver) must be unmounted there first. */
+	if (count && !read_guest_mountinfo(q->s->env, init, mountinfo, sizeof mountinfo) && has_disk_mounts(mountinfo, disk))
+		return "busy";
+	if (count && sync_one_node(q, init, c.id_base, NULL, 0, detach, count))
+		return "share_failed";
+	send_ok(q);
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -830,6 +1137,8 @@ static const struct {
 	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
 	{ "android_shell", handle_android_shell },
+	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
+	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
 };
 
 static const char *dispatch(struct request *q)

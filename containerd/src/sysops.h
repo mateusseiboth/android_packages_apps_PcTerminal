@@ -20,6 +20,7 @@ struct sys_env {
 	int is_rootless;
 	const char *x11_bundle;    /* /system_ext/pc-x11: X11 and dbus for distros without them */
 	const char *external_root; /* /mnt/media_rw: where vold mounts USB sticks and SD cards; NULL: no external storage */
+	const char *sys;           /* /sys: the USB devices and block disks that can be shared; NULL: none */
 };
 
 struct start_spec {
@@ -34,10 +35,17 @@ struct start_spec {
 	const char *resolv_conf; /* text for /etc/resolv.conf, or NULL to leave it */
 };
 
-/* A running container whose external volumes are brought up to date (README, "External storage"). */
+/* A running container the daemon acts on: its external volumes are brought up to date (README, "External
+ * storage") and device nodes are attached to it (README, "USB devices and drives"). */
 struct media_spec {
 	int init_pid; /* host pid of the container's init */
 	unsigned id_base;
+};
+
+/* A device node of the host (a USB device, a disk or a partition) and where the container gets it. */
+struct node_spec {
+	const char *source; /* host path, e.g. /dev/bus/usb/001/004 or /dev/block/sda */
+	const char *target; /* path inside the container, e.g. the same or /dev/sda */
 };
 
 struct exec_spec {
@@ -70,12 +78,23 @@ struct sys_ops {
 	 * container and lazily detaches the ones named in detach. */
 	int (*sync_media)(const struct sys_env *env, const struct media_spec *spec, const char *const *attach, int attach_count,
 			  const char *const *detach, int detach_count);
+	/* Attaches host device nodes in the container, each id-mapped so the container's user owns it (the node
+	 * on the host keeps its owner and mode), and lazily detaches the nodes at the paths in detach. */
+	int (*sync_nodes)(const struct sys_env *env, const struct media_spec *spec, const struct node_spec *attach, int attach_count,
+			  const char *const *detach, int detach_count);
 };
 
 const struct sys_env *linux_sys_env(void);
 const struct sys_ops *linux_sys_ops(void);
 /* Host trials: files keep the daemon user as owner. */
 const struct sys_ops *linux_rootless_sys_ops(void);
+int linux_sync_nodes(const struct sys_env *env, const struct media_spec *spec, const struct node_spec *attach, int attach_count,
+		     const char *const *detach, int detach_count);
+struct mount_attr;
+/* mount_setattr on a detached mount (by its fd). */
+int set_mount_attr(int tree, struct mount_attr *attr);
+/* The ids new files get (setfsuid/setfsgid): a container's tmpfs only takes folders and files of an id it has. */
+void set_fs_ids(unsigned id);
 int linux_sync_media(const struct sys_env *env, const struct media_spec *spec, const char *const *attach, int attach_count,
 		     const char *const *detach, int detach_count);/* A user namespace that only maps (inside -> outside), for id-mapped mounts. Its fd, or -1. */
 int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside);

@@ -227,6 +227,84 @@ The icon file of an app, opened read-only.
 (`pids.current`, or the number of processes) are `null` when the container is stopped or the value cannot
 be read. `disk_bytes` is the space the container's files use. Errors: `not_found`.
 
+### `usb_list`
+
+The USB devices of the machine (hubs left out) that a container can be given.
+
+`{"id":12,"cmd":"usb_list"}` ->
+
+```json
+{"id":12,"ok":true,"devices":[
+  {"bus":1,"dev":4,"vendor":"1a86","product":"5512","name":"USB UART","storage":false,
+   "android_mounted":false,"container":"debian"}
+]}
+```
+
+- `bus` and `dev` are the numbers of `/dev/bus/usb/BBB/DDD`; `vendor` and `product` are the hexadecimal ids.
+- `storage`: the device has a mass storage interface. `android_mounted`: Android has a file system of one of its
+  disks mounted, so it cannot be given (see `usb_share`).
+- `container`: the name of the caller's container that holds the device, or `null`.
+
+### `usb_share`
+
+Gives the whole USB device to a running container, as the node `/dev/bus/usb/BBB/DDD` at the same path, so libusb
+programs (flashrom, Arduino and phone tools) work in it. The container's user (uid 1000) opens it read and
+write; no other node is given, and the node on the host keeps its owner and mode (the container gets an
+id-mapped clone of the node's mount, which the daemon detaches to take it back).
+
+`{"id":13,"cmd":"usb_share","name":"debian","bus":1,"dev":4}` -> `{"id":13,"ok":true}`
+
+The sharing ends when the device is unplugged (a device plugged back has a new `dev` and is shared again by a new
+request), when the container stops, and on `usb_unshare`. Sharing a device the container already holds
+succeeds. Errors: `not_found`, `not_running`, `no_device`, `busy` (another container holds it, or Android has a
+file system of one of its disks mounted: use `disk_share` after Android let go of the drive), `share_failed`,
+`unsupported`, `bad_request`.
+
+### `usb_unshare`
+
+`{"id":14,"cmd":"usb_unshare","name":"debian","bus":1,"dev":4}` -> `{"id":14,"ok":true}`
+
+Removes the node from the container. Succeeds when the container does not hold it. Errors: `not_found`,
+`share_failed`, `bad_request`.
+
+### `disk_list`
+
+The disks on USB (`sd` names) and their partitions.
+
+`{"id":15,"cmd":"disk_list"}` ->
+
+```json
+{"id":15,"ok":true,"disks":[
+  {"name":"sda","bytes":32010928128,"model":"SanDisk Cruzer","partitions":["sda1","sda2"],
+   "android_mounted":true,"container":null}
+]}
+```
+
+`android_mounted`: Android has a file system of the disk mounted. `container`: the caller's container that holds the
+disk, or `null`.
+
+### `disk_share`
+
+Gives a whole disk to a running container as `/dev/sdX` and `/dev/sdXN`, readable and writable by the container's
+user (the same id-mapped clone as `usb_share`; the nodes on the host keep their owner and mode), so `fdisk`, `dd`
+and formatting work there, and `mount` through a FUSE driver. A program that writes the disk and closes it makes the
+daemon read the partition table again, and the nodes of partitions that appear or go away follow in the container.
+
+`{"id":16,"cmd":"disk_share","name":"debian","disk":"sda"}` -> `{"id":16,"ok":true}`
+
+Android must have let go of the disk (the Terminal app unmounts its volumes through vold first): a disk with a
+mounted file system is refused with `busy`, which is how the two systems never have the same file system
+mounted. The sharing ends when the disk is unplugged, when the container stops, and on `disk_unshare`. Errors:
+`not_found`, `not_running`, `no_device`, `busy`, `share_failed`, `unsupported`, `bad_request`.
+
+### `disk_unshare`
+
+`{"id":17,"cmd":"disk_unshare","name":"debian","disk":"sda"}` -> `{"id":17,"ok":true}`
+
+Removes the disk's nodes from the container. Refused with `busy` while the container has a file system of the disk
+mounted (a FUSE mount): unmount it there first. Succeeds when the container does not hold the disk. The caller
+gives the volumes back to vold afterwards. Errors: `not_found`, `busy`, `share_failed`, `bad_request`.
+
 ## Error codes
 
 | code | meaning |
@@ -243,6 +321,11 @@ be read. `disk_bytes` is the space the container's files use. Errors: `not_found
 | `start_failed` | the container could not be started |
 | `exec_failed` | the command could not be run |
 | `no_icon` | the app has no icon file |
+| `not_running` | the container must be running |
+| `no_device` | no such USB device or disk |
+| `busy` | the device or disk is held by another container, Android has a file system of it mounted, or the container still has one mounted |
+| `share_failed` | the device nodes could not be given to or taken from the container |
+| `unsupported` | this system cannot share devices (host trials) |
 | `io` | anything else that failed on the daemon's side |
 
 ## Container layout (for reference)

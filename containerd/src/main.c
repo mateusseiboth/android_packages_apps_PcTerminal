@@ -211,7 +211,7 @@ static struct sys_env build_root_env(const char *root, int is_rootless)
 	static const char *const RELS[] = { "linux", "media", "wayland", "cgroup", "packages.list" };
 	for (int i = 0; i < 5; i++)
 		snprintf(paths[i], sizeof paths[i], "%s/%s", root, RELS[i]);
-	return (struct sys_env){ paths[0], paths[1], paths[2], paths[3], "/proc", "/dev", paths[4], is_rootless, NULL, NULL };
+	return (struct sys_env){ paths[0], paths[1], paths[2], paths[3], "/proc", "/dev", paths[4], is_rootless, NULL, NULL, NULL };
 }
 
 static const char *find_option(int argc, char **argv, const char *name)
@@ -249,7 +249,7 @@ int main(int argc, char **argv)
 	}
 	signal(SIGPIPE, SIG_IGN);
 	server_init(&s, env, is_rootless ? linux_rootless_sys_ops() : linux_sys_ops());
-	if (env->external_root && !is_rootless && fork() == 0)
+	if ((env->external_root || env->sys) && !is_rootless && fork() == 0)
 		watch_media(&s);
 	return serve(listener, &s);
 }

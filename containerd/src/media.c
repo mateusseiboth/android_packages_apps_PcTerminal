@@ -15,11 +15,15 @@
 #include <unistd.h>
 
 #include "cgroup.h"
+#include "nodes.h"
 #include "store.h"
 #include "util.h"
 
 #define MOUNTINFO_MAX (1 << 20)
 #define CONTAINERS_MAX 64
+#define SETTLE_MS 300
+#define SETTLE_ROUNDS 20
+#define FOLLOWUP_MS 1500
 
 static int is_media_name(const char *name, size_t len)
 {
@@ -40,7 +44,7 @@ static int has_name(const struct media_set *set, const char *name)
 }
 
 /* The fifth field of a mountinfo line is the mount point; its end, or NULL on a short line. */
-static const char *find_mount_point(const char *line, const char **end)
+const char *find_mount_point(const char *line, const char **end)
 {
 	const char *p = line;
 	for (int field = 1; field < 5; field++) {
@@ -124,8 +128,10 @@ static void sync_user(const struct server *s, unsigned user)
 	for (int i = 0; i < n; i++) {
 		build_cgroup_dir(s->env->cgroup_root, user, list[i].name, dir, sizeof dir);
 		int init = find_init_pid(dir, s->env->proc);
-		if (init > 0)
+		if (init > 0) {
 			sync_media(s->env, s->ops, init, list[i].id_base);
+			refresh_nodes(s->env, s->ops, init, list[i].id_base);
+		}
 	}
 }
 
@@ -142,18 +148,43 @@ static void sync_all(const struct server *s)
 		closedir(d);
 }
 
+/* Kernel events about USB and block devices come in bursts (a stick adds its disk, then each partition, and
+ * the nodes are made a moment later by ueventd): wait until it is quiet before looking. */
+static void settle_device_events(int fd)
+{
+	struct pollfd p = { fd, POLLIN, 0 };
+	for (int rounds = 0; rounds < SETTLE_ROUNDS && poll(&p, 1, SETTLE_MS) > 0; rounds++)
+		read_device_events(fd);
+}
+
 void watch_media(const struct server *s)
 {
 	char path[PATH_MAX];
 	signal(SIGCHLD, SIG_DFL);
 	prctl(PR_SET_PDEATHSIG, SIGTERM);
 	snprintf(path, sizeof path, "%s/self/mountinfo", s->env->proc);
-	/* A mount table that changed is readable as POLLPRI|POLLERR on its mountinfo, level-triggered per read. */
-	struct pollfd p = { open(path, O_RDONLY | O_CLOEXEC), POLLPRI, 0 };
-	for (int ready = 1; p.fd >= 0 && ready >= 0;) {
-		sync_all(s);
-		while ((ready = poll(&p, 1, -1)) < 0 && errno == EINTR)
+	/* A mount table that changed is readable as POLLPRI|POLLERR on its mountinfo, level-triggered per read. The
+	 * other two inputs are for the devices the containers hold (nodes.h); poll skips a negative fd. */
+	struct pollfd p[] = {
+		{ open(path, O_RDONLY | O_CLOEXEC), POLLPRI, 0 },
+		{ open_uevent_socket(), POLLIN, 0 },
+		{ open_rescan_watch(s->env), POLLIN, 0 },
+	};
+	int ready = 1, is_dirty = 1, is_followup = 0;
+	while (p[0].fd >= 0 && ready >= 0) {
+		if (is_dirty)
+			sync_all(s);
+		/* ueventd may still be removing a node when the event is read: look once more a moment later. */
+		while ((ready = poll(p, sizeof p / sizeof *p, is_followup ? FOLLOWUP_MS : -1)) < 0 && errno == EINTR)
 			;
+		is_dirty = p[0].revents != 0 || p[2].revents != 0 || (ready == 0 && is_followup);
+		is_followup = 0;
+		if (p[1].revents && read_device_events(p[1].fd)) {
+			settle_device_events(p[1].fd);
+			is_dirty = is_followup = 1;
+		}
+		if (p[2].revents)
+			handle_rescans(s->env, p[2].fd);
 	}
 	_exit(1);
 }

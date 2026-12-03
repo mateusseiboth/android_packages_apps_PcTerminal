@@ -21,3 +21,5 @@ void read_media_set(const char *mountinfo, const char *dir, struct media_set *ou
 void sync_media(const struct sys_env *env, const struct sys_ops *ops, int init_pid, unsigned id_base);
 /* Never returns: waits for mount changes of the host and syncs every running container (its own process). */
 void watch_media(const struct server *s);
+/* The mount point (fifth field) of a mountinfo line and its end in *end; NULL on a short line. */
+const char *find_mount_point(const char *line, const char **end);

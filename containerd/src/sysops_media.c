@@ -23,7 +23,7 @@
 #include "sys_compat.h"
 #include "sysops.h"
 
-static int set_mount_attr(int tree, struct mount_attr *attr)
+int set_mount_attr(int tree, struct mount_attr *attr)
 {
 	return (int)syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH, attr, sizeof *attr);
 }
@@ -62,7 +62,7 @@ static void build_target(const char *name, char *out, size_t cap)
 
 /* /media is a tmpfs of the container's user namespace, where this process's root has no id: the kernel only
  * makes a folder there (EOVERFLOW otherwise) for an id the container has, its root's. */
-static void set_fs_ids(unsigned id)
+void set_fs_ids(unsigned id)
 {
 	setfsgid(id);
 	setfsuid(id);
