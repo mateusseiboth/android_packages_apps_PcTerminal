@@ -232,7 +232,10 @@ static int mount_sysfs(const char *path, const struct mount_step *s)
 static int mount_storage(struct setup *u, const char *path, const struct mount_step *s)
 {
 	u->has_home = 1;
-	if (u->storage_fd >= 0 && !syscall(SYS_move_mount, u->storage_fd, "", AT_FDCWD, path, MOVE_MOUNT_F_EMPTY_PATH))
+	/* path is /proc/self/fd/N, a magic link: unlike mount(2), move_mount(2) does not follow it without
+	 * MOVE_MOUNT_T_SYMLINKS and fails with EINVAL, and the plain bind below cannot reach /data/media. */
+	int flags = MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_SYMLINKS;
+	if (u->storage_fd >= 0 && !syscall(SYS_move_mount, u->storage_fd, "", AT_FDCWD, path, flags))
 		return 0;
 	return mount(s->source, path, NULL, MS_BIND | MS_REC, NULL);
 }
