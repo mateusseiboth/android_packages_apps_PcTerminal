@@ -68,6 +68,26 @@ class ContainerClient<F>(private val transport: Transport<F>) {
         )
     }
 
+    fun usbDevices(): DaemonResult<List<UsbDevice>> = request(mapOf("cmd" to "usb_list")) { reply ->
+        (reply["devices"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.toUsbDevice() }
+    }
+
+    fun shareUsbDevice(name: String, device: UsbDevice): DaemonResult<Unit> =
+        request(mapOf("cmd" to "usb_share", "name" to name, "bus" to device.bus, "dev" to device.dev)) { }
+
+    fun unshareUsbDevice(name: String, device: UsbDevice): DaemonResult<Unit> =
+        request(mapOf("cmd" to "usb_unshare", "name" to name, "bus" to device.bus, "dev" to device.dev)) { }
+
+    fun usbDisks(): DaemonResult<List<UsbDisk>> = request(mapOf("cmd" to "disk_list")) { reply ->
+        (reply["disks"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.toUsbDisk() }
+    }
+
+    fun shareDisk(name: String, disk: String): DaemonResult<Unit> =
+        request(mapOf("cmd" to "disk_share", "name" to name, "disk" to disk)) { }
+
+    fun unshareDisk(name: String, disk: String): DaemonResult<Unit> =
+        request(mapOf("cmd" to "disk_unshare", "name" to name, "disk" to disk)) { }
+
     private fun <T> request(
         fields: Map<String, Any?>,
         fd: F? = null,
@@ -109,5 +129,32 @@ private fun Map<*, *>.toContainer(): Container? {
         long("created") ?: 0,
         this["user"] as? String ?: "",
         ContainerState.fromCode(this["state"]),
+    )
+}
+
+private fun Map<*, *>.toUsbDevice(): UsbDevice? {
+    val bus = long("bus")?.toInt() ?: return null
+    val dev = long("dev")?.toInt() ?: return null
+    return UsbDevice(
+        bus,
+        dev,
+        this["vendor"] as? String ?: "",
+        this["product"] as? String ?: "",
+        this["name"] as? String ?: "",
+        this["storage"] == true,
+        this["android_mounted"] == true,
+        this["container"] as? String,
+    )
+}
+
+private fun Map<*, *>.toUsbDisk(): UsbDisk? {
+    val name = this["name"] as? String ?: return null
+    return UsbDisk(
+        name,
+        long("bytes") ?: 0,
+        this["model"] as? String ?: "",
+        (this["partitions"] as? List<*>).orEmpty().filterIsInstance<String>(),
+        this["android_mounted"] == true,
+        this["container"] as? String,
     )
 }

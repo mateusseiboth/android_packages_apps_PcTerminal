@@ -26,6 +26,31 @@ data class ContainerStats(
     val diskBytes: Long?,
 )
 
+/** A USB device of the machine; [container] is the one that holds it (README, "USB devices and drives"). */
+data class UsbDevice(
+    val bus: Int,
+    val dev: Int,
+    val vendor: String,
+    val product: String,
+    val name: String,
+    val isStorage: Boolean,
+    val isAndroidMounted: Boolean,
+    val container: String?,
+) {
+    /** The id as lsusb writes it. */
+    val id: String get() = "$vendor:$product"
+}
+
+/** A disk on USB (`sda`) with its partitions; [isAndroidMounted] when Android has a file system of it mounted. */
+data class UsbDisk(
+    val name: String,
+    val bytes: Long,
+    val model: String,
+    val partitions: List<String>,
+    val isAndroidMounted: Boolean,
+    val container: String?,
+)
+
 /** A shell on a pty: its pid inside the container and the pty master. */
 data class Shell<F>(val pid: Long, val pty: F)
 
@@ -43,8 +68,16 @@ enum class ContainerError(val code: String) {
     START_FAILED("start_failed"),
     EXEC_FAILED("exec_failed"),
     NO_ICON("no_icon"),
+    NOT_RUNNING("not_running"),
+    NO_DEVICE("no_device"),
+    BUSY("busy"),
+    SHARE_FAILED("share_failed"),
+    UNSUPPORTED("unsupported"),
     IO("io"),
-    UNREACHABLE("unreachable");
+    UNREACHABLE("unreachable"),
+
+    /** Not a daemon code: vold did not let go of a drive, so the app did not ask for it to be shared. */
+    UNMOUNT_FAILED("unmount_failed");
 
     companion object {
         fun fromCode(code: Any?) = entries.firstOrNull { it.code == code } ?: IO
