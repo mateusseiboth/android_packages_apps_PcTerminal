@@ -254,7 +254,10 @@ static int run_step(struct setup *u, const struct mount_step *s)
 	char path[64];
 	if (s->kind == MOUNT_SYMLINK)
 		return make_symlink(u, s);
-	if (s->is_optional && is_missing_host_source(s))
+	/* The steps run inside the container's user namespace, whose root cannot search /data/media
+	 * (dr-xr-x--- media_rw): stat fails there although the parent already opened the storage. */
+	int is_storage_ready = s->kind == MOUNT_STORAGE && u->storage_fd >= 0;
+	if (s->is_optional && !is_storage_ready && is_missing_host_source(s))
 		return 0;
 	int fd = open_target(u, s, path, sizeof path), failed = fd < 0;
 	switch (failed ? -1 : (int)s->kind) {
