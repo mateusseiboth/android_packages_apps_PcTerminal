@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +44,7 @@ private const val ITALIC_SKEW = -0.25f
 private const val DIM_ALPHA = 0x99
 private const val CURSOR_ALPHA = 0xB0
 private const val SELECTION_ALPHA = 0x66
+private val TOUCH_POINTERS = setOf(PointerType.Touch, PointerType.Stylus)
 
 /** The size of one character cell and where its text sits. */
 class CellMetrics(paint: Paint) {
@@ -106,9 +108,10 @@ fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shor
     val keys = remember(state) {
         KeyHandler { shortcut -> VIEW_SHORTCUTS[shortcut]?.invoke(state) ?: currentOnShortcut(shortcut) }
     }
+    val keyboard = remember(tab) { SoftKeyboard() }
     LaunchedEffect(tab) { focus.requestFocus() }
     Box(modifier.fillMaxSize()) {
-        TerminalCanvas(tab, state, version, paint, metrics, palette, focus, keys, mouse, onSize)
+        TerminalCanvas(tab, state, version, paint, metrics, palette, focus, keys, keyboard, mouse, onSize)
         TerminalMenu(state, onClose = { focus.requestFocus() })
     }
 }
@@ -123,6 +126,7 @@ private fun TerminalCanvas(
     palette: Palette,
     focus: FocusRequester,
     keys: KeyHandler,
+    keyboard: SoftKeyboard,
     mouse: MouseHandler,
     onSize: (Int, Int) -> Unit,
 ) {
@@ -136,6 +140,7 @@ private fun TerminalCanvas(
                 onSize(rows, cols)
             }
             .focusRequester(focus)
+            .softKeyboardInput(keyboard, tab.session, keys) { state.scrollToBottom() }
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -148,6 +153,8 @@ private fun TerminalCanvas(
                     while (true) {
                         val event = awaitPointerEvent()
                         if (event.type == PointerEventType.Press) focus.requestFocus()
+                        // A finger or a pen brings the on-screen keyboard back; a mouse click does not.
+                        if (event.type == PointerEventType.Press && event.changes.any { it.type in TOUCH_POINTERS }) keyboard.show()
                         mouse.onPointerEvent(event)
                     }
                 }
