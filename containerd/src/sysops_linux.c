@@ -117,8 +117,9 @@ static void __attribute__((noreturn)) fail_exit(int status, const char *what, in
 
 /* ---- the person's storage, id-mapped ---------------------------------------------------- */
 
-/* A user namespace that only maps (inside -> outside): uid and gid apart. Its fd, or -1. */
-int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside)
+/* A user namespace that only maps (inside -> outside): uid and gid apart, and [kept_uid] to itself unless it is
+ * NO_KEPT_UID. Its fd, or -1. */
+static int make_idmap_userns_keeping(unsigned uid_inside, unsigned gid_inside, unsigned outside, unsigned kept_uid)
 {
 	int ready[2], hold[2];
 	if (pipe2(ready, O_CLOEXEC) || pipe2(hold, O_CLOEXEC))
@@ -136,7 +137,9 @@ int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside
 	char c = 0, map[64], path[64];
 	int fd = -1;
 	if (pid > 0 && !read_all(ready[0], &c, 1) && c == 'K') {
-		snprintf(map, sizeof map, "%u %u 1\n", uid_inside, outside);
+		int n = snprintf(map, sizeof map, "%u %u 1\n", uid_inside, outside);
+		if (kept_uid != NO_KEPT_UID)
+			snprintf(map + n, sizeof map - (size_t)n, "%u %u 1\n", kept_uid, kept_uid);
 		int failed = write_proc_file(pid, "uid_map", map);
 		snprintf(map, sizeof map, "%u %u 1\n", gid_inside, outside);
 		failed = failed || write_proc_file(pid, "gid_map", map);
@@ -150,6 +153,11 @@ int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside
 	return fd;
 }
 
+int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside)
+{
+	return make_idmap_userns_keeping(uid_inside, gid_inside, outside, NO_KEPT_UID);
+}
+
 /* A detached copy of the storage folder where MediaProvider's files (and media_rw's group) belong to
  * the container's user. -1 when the kernel or the file system cannot: the init then binds it as is. */
 static int make_storage_mount(const struct sys_env *env, const struct start_spec *spec)
@@ -160,7 +168,12 @@ static int make_storage_mount(const struct sys_env *env, const struct start_spec
 	if (env->is_rootless || !spec->storage_uid || !home)
 		return -1;
 	int tree = (int)syscall(SYS_open_tree, AT_FDCWD, home->source, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_RECURSIVE);
-	int userns = tree >= 0 ? make_idmap_userns(spec->storage_uid, AID_MEDIA_RW, spec->id_base + CONTAINER_USER_ID) : -1;
+	/* The storage's folders belong to the user media_rw. The kernel refuses any write to a file whose owner the
+	 * id-mapped mount does not map (#79: no folder or file could be made in the home), so media_rw stays
+	 * media_rw: a host id no process of the container has, shown there as nobody. */
+	int userns = tree >= 0 ? make_idmap_userns_keeping(spec->storage_uid, AID_MEDIA_RW, spec->id_base + CONTAINER_USER_ID,
+							     AID_MEDIA_RW)
+			       : -1;
 	struct mount_attr attr = { .attr_set = MOUNT_ATTR_IDMAP, .userns_fd = (unsigned)userns };
 	int failed = userns < 0 || syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH | AT_RECURSIVE, &attr, sizeof attr);
 	if (userns >= 0)

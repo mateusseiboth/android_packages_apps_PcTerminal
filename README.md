@@ -178,8 +178,11 @@ The storage folder is owned on disk by MediaProvider's uid (from `/data/system/p
 `media_rw`. The daemon (still root in the host namespaces) clones it with `open_tree(OPEN_TREE_CLONE)` and
 id-maps it (`mount_setattr(MOUNT_ATTR_IDMAP)`) with a user namespace that maps that uid and gid to the container
 user's host id; the container's init attaches it with `move_mount`. Files the container user writes are then
-owned by MediaProvider and `media_rw` on disk, as if an Android app had written them. When the kernel or the
-file system refuses, the folder is bound as is (see Limits).
+owned by MediaProvider and `media_rw` on disk, as if an Android app had written them. The storage's own folders
+(the home itself, Download, Android) belong to the user `media_rw`, and the kernel refuses any write to a file
+whose owner an id-mapped mount does not map, so the same namespace also maps uid `media_rw` to itself: a host id
+no process of the container has, shown there as `nobody`, and the container user writes through the group (#79).
+When the kernel or the file system refuses, the folder is bound as is (see Limits).
 
 The home is Android's storage itself, so there is one set of folders, not a copy. Android names them
 `Download` and `Movies`, where the XDG convention says `Downloads` and `Videos`; left alone, a browser in the

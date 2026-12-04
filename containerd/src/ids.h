@@ -19,6 +19,8 @@
 #define CONTAINER_USER_ID 1000u
 /* media_rw: the group of Android's storage (vold's external volumes, MediaProvider's files). */
 #define AID_MEDIA_RW 1023u
+/* make_idmap_userns_keeping: no uid kept as itself. */
+#define NO_KEPT_UID 0xffffffffu
 /* Where host gid media_rw shows inside a container: the first id past its range, so it is only ever a
  * supplementary group of the person's account (README, "External storage"). */
 #define CONTAINER_MEDIA_RW_GID CONTAINER_ID_COUNT
