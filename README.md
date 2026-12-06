@@ -376,7 +376,7 @@ tools/typecheck.sh                           # compiles core + Compose UI agains
 
 ## SELinux
 
-`pc_containerd` is a permissive domain without allow rules (the whole device is permissive for now). It labels
+`pc_containerd` is a permissive domain with the allow rules for what it does on its own files (`/data/linux`, `/data/misc/pc-wayland`, the device nodes) and none yet for the mounts below (the whole device is permissive for now). It labels
 the binary, the socket (`pc_containerd_socket`), `/data/linux` (`pc_linux_data_file`) and
 `/data/misc/pc-wayland` (`pc_wayland_data_file`), and lets `system_app` connect. An enforcing build needs: mount
 permissions for proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and binds below `/data/linux` (AOSP's neverallows
