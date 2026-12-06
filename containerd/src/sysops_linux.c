@@ -390,6 +390,7 @@ static void run_container(const struct sys_env *env, const struct start_spec *sp
 	for (int fd = 0; null >= 0 && fd < 3; fd++)
 		dup2(null, fd);
 	setsid();
+	umask(022);
 	run_init();
 }
 
@@ -575,6 +576,9 @@ static void run_command(const struct exec_spec *spec, int slave, int status)
 	signal(SIGPIPE, SIG_DFL);
 	signal(SIGCHLD, SIG_DFL);
 	setsid();
+	/* init gives the daemon umask 077; a login gives the container's programs 022, or files they write (dnf's
+	 * state in /usr/lib/sysimage) are unreadable to the other users. */
+	umask(022);
 	int in = slave >= 0 ? slave : open("/dev/null", O_RDWR | O_CLOEXEC);
 	if (slave >= 0)
 		ioctl(slave, TIOCSCTTY, 0);

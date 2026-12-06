@@ -22,6 +22,11 @@ allow pc_containerd self:netlink_kobject_uevent_socket { create bind read setopt
 allow pc_containerd pc_linux_data_file:dir { search getattr add_name write };
 allow pc_containerd pc_linux_data_file:file { create open write getattr setattr read };
 
+# /data/misc/pc-wayland/<user> (server.c, prepare_wayland_dir): the daemon makes the folder, gives it to the user's
+# system uid (chown, so fowner for the chmod after it) and bind-mounts it at /run/pc-wayland of the container.
+allow pc_containerd pc_wayland_data_file:dir { open read search getattr setattr add_name write create mounton };
+allow pc_containerd self:capability { chown fowner };
+
 # TODO enforcing. What the service does that AOSP's neverallows forbid to a coredomain or that needs new
 # rules (README, "SELinux"):
 #   mounting proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and bind mounts below /data/linux (domain.te:
