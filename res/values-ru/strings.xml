@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Терминал</string>
+
+    <string name="action_open">Открыть терминал</string>
+    <string name="action_open_root">Открыть с правами root</string>
+    <string name="action_start">Запустить</string>
+    <string name="action_stop">Остановить</string>
+    <string name="action_rename">Переименовать</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_install">Установить дистрибутив</string>
+    <string name="action_manage">Контейнеры</string>
+    <string name="action_android_shell">Android shell</string>
+    <string name="action_new_tab">Новая вкладка</string>
+    <string name="action_close_tab">Закрыть вкладку</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_back">Назад</string>
+    <string name="action_retry">Повторить</string>
+    <string name="action_ok">ОК</string>
+
+    <string name="menu_copy">Копировать</string>
+    <string name="menu_paste">Вставить</string>
+    <string name="menu_select_all">Выделить всё</string>
+    <string name="keys_copy">Ctrl+Shift+C</string>
+    <string name="keys_paste">Ctrl+Shift+V</string>
+    <string name="keys_select_all">Ctrl+Shift+A</string>
+
+    <string name="tab_root">%1$s (root)</string>
+    <string name="state_running">Запущен</string>
+    <string name="state_stopped">Остановлен</string>
+    <string name="container_summary">%1$s %2$s, %3$s</string>
+
+    <string name="picker_title">Выберите контейнер</string>
+    <string name="manage_title">Контейнеры</string>
+    <string name="manage_empty">Контейнеров пока нет. Установите дистрибутив, чтобы начать.</string>
+
+    <string name="stats_memory">Память: %1$s</string>
+    <string name="stats_cpu">ЦП: %1$s</string>
+    <string name="stats_processes">Процессы: %1$d</string>
+    <string name="stats_disk">Диск: %1$s</string>
+
+    <string name="delete_title">Удалить %1$s?</string>
+    <string name="delete_text">Контейнер и все его файлы будут удалены. Файлы в общей папке останутся.</string>
+    <string name="rename_title">Переименовать %1$s</string>
+
+    <string name="install_title">Установка дистрибутива</string>
+    <string name="install_loading">Загрузка списка дистрибутивов</string>
+    <string name="install_list_failed">Не удалось загрузить список. Проверьте подключение к сети и попробуйте снова.</string>
+    <string name="install_chosen">%1$s %2$s</string>
+    <string name="install_name_label">Имя контейнера</string>
+    <string name="install_button">Установить</string>
+    <string name="install_downloading">Скачивание: %1$s из %2$s</string>
+    <string name="install_checking">Проверка файла</string>
+    <string name="install_extracting">Установка: %1$s файлов</string>
+    <string name="install_failed_download">Ошибка скачивания. Проверьте подключение к сети и попробуйте снова.</string>
+    <string name="install_failed_checksum">Файл повреждён. Попробуйте скачать снова.</string>
+    <string name="install_failed_space">Недостаточно места. Освободите память и попробуйте снова.</string>
+    <string name="install_failed_archive">Не удалось установить этот образ. Выберите другую версию.</string>
+
+    <string name="error_unreachable">Служба контейнеров не запущена. Перезагрузите ПК и попробуйте снова.</string>
+    <string name="error_start">Контейнер не запустился. Попробуйте снова или перезагрузите ПК.</string>
+    <string name="error_exec">Не удалось открыть терминал. Попробуйте снова.</string>
+    <string name="error_running">Сначала остановите контейнер.</string>
+    <string name="error_exists">Это имя уже занято. Выберите другое.</string>
+    <string name="error_bad_name">Используйте строчные латинские буквы, цифры и дефисы.</string>
+    <string name="error_generic">Что-то пошло не так. Попробуйте снова.</string>
+    <string name="action_devices">USB-устройства</string>
+    <string name="action_share_with">Пробросить в %1$s</string>
+    <string name="action_stop_sharing">Отключить от контейнера</string>
+    <string name="action_give_disk">Передать в %1$s</string>
+    <string name="action_give_back">Вернуть в Android</string>
+    <string name="devices_title">USB-устройства и накопители</string>
+    <string name="devices_no_containers">Установите дистрибутив, чтобы подключать к нему устройства.</string>
+    <string name="devices_usb_heading">Устройства</string>
+    <string name="devices_empty">Нет подключённых USB-устройств.</string>
+    <string name="devices_drives_heading">Накопители</string>
+    <string name="devices_drives_empty">Нет подключённых накопителей.</string>
+    <string name="device_ids">%1$s, USB %2$d/%3$d</string>
+    <string name="device_shared">Проброшено в %1$s.</string>
+    <string name="device_android_drive">Накопитель используется Android. Передайте его в Linux в разделе «Накопители».</string>
+    <string name="disk_summary">%1$s, %2$s</string>
+    <string name="disk_partitions">Разделы: %1$s</string>
+    <string name="disk_android">Смонтирован в Android. При передаче в Linux он сначала будет размонтирован.</string>
+    <string name="disk_held">Весь диск передан в %1$s.</string>
+    <string name="error_no_device">Устройство пропало. Подключите его снова.</string>
+    <string name="error_busy">Устройство занято. Размонтируйте накопитель в контейнере или закройте программы, которые его используют, и попробуйте снова.</string>
+    <string name="error_share">Не удалось пробросить устройство. Попробуйте снова.</string>
+    <string name="error_unmount">Android не смог отпустить накопитель. Закройте приложения, которые его используют, и попробуйте снова.</string>
+</resources>
