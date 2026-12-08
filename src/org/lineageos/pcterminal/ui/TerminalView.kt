@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -112,6 +113,7 @@ fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shor
     LaunchedEffect(tab) { focus.requestFocus() }
     Box(modifier.fillMaxSize()) {
         TerminalCanvas(tab, state, version, paint, metrics, palette, focus, keys, keyboard, mouse, onSize)
+        TerminalScrollbar(state, version, Modifier.align(Alignment.CenterEnd))
         TerminalMenu(state, onClose = { focus.requestFocus() })
     }
 }

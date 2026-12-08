@@ -33,7 +33,9 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   give a whole drive to a container (`fdisk`, `dd`, formatting), and take it back (see USB devices and drives).
 - Keys: Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown and Ctrl+PageUp switch tabs,
   Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+Shift+A select all, Shift+PageUp/PageDown or the mouse wheel
-  scroll back. Dead keys (ABNT2 accents) compose.
+  scroll back. A scroll bar on the right edge shows where the view is in the scrollback: drag its thumb, or click
+  the track above or below it to scroll a page. It is hidden when there is no scrollback and on the alternate
+  screen. Dead keys (ABNT2 accents) compose.
 - Mouse: drag to select (double click a word, triple click a line); the selection stays on its text while
   output scrolls. The right button opens a menu with Copy, Paste and Select all; the middle button pastes the
   last selection (the clipboard when nothing was selected yet), as X11's primary selection does. Selecting
@@ -323,6 +325,10 @@ protocol client (`ContainerClient`, generic over the platform's fd type), the im
 launch decision and formats. `src/` wires Android: `LocalSocket` with fd passing, the download (`xz-java` decodes
 the image into a pipe for the daemon), the pty reader thread, and Compose drawing (a `Canvas` with the platform's
 monospace font).
+
+The scroll bar is `ui/Scrollbar.kt`: `ScrollbarGeometry` maps the scroll offset to the thumb (its length is the
+visible share of all lines) and a drag back to an offset; the bar is drawn in the theme's `onSurface`, so it follows
+the light and dark themes.
 
 Selection and the mouse: every line has a number that it keeps while output scrolls it into the scrollback
 (`Terminal.firstLineNumber`), so a selection (`TextSelection`, in `core/.../terminal/TextSelection.kt`) is two

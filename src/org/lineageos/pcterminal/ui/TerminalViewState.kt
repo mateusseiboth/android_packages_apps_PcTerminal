@@ -31,6 +31,10 @@ class TerminalViewState(val session: TerminalSession, private val clipboard: Ter
         scrollOffset = (scrollOffset + lines).coerceIn(0, session.scrollbackSize)
     }
 
+    fun scrollTo(offset: Int) {
+        scrollOffset = offset.coerceIn(0, session.scrollbackSize)
+    }
+
     fun scrollToBottom() {
         scrollOffset = 0
     }
