@@ -177,7 +177,9 @@ static void prepare_cgroup(const struct request *q, const char *dir)
 {
 	char parent[PATH_MAX], control[PATH_MAX];
 	snprintf(parent, sizeof parent, "%s/pc-containers", q->s->env->cgroup_root);
-	mkdir(parent, 0755);
+	/* chmod past the daemon's umask (077): the compositor finds a bridge peer's container by these folders. */
+	if (!mkdir(parent, 0755))
+		chmod(parent, 0755);
 	static const char *const CONTROLLERS[] = { "+memory", "+pids" };
 	const char *const LEVELS[] = { q->s->env->cgroup_root, parent };
 	for (size_t i = 0; i < 2; i++)
@@ -189,7 +191,8 @@ static void prepare_cgroup(const struct request *q, const char *dir)
 			if (fd >= 0)
 				close(fd);
 		}
-	mkdir(dir, 0755);
+	if (!mkdir(dir, 0755))
+		chmod(dir, 0755);
 }
 
 /* /data/misc/pc-wayland/<user>: owned by that user's system uid (the compositor connects as it and puts
