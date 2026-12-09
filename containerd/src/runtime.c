@@ -102,6 +102,9 @@ int build_exec_env(struct exec_env *e, const struct env_input *in, const char *c
 		 * after the distro's, X11 cursors as large as Android's pointer, Qt following GTK's dark mode. */
 		{ "XDG_CURRENT_DESKTOP", "CapivaOS" },
 		{ "XDG_DATA_DIRS", "/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:/var/lib/flatpak/exports/share:/run/pc-x11/share" },
+		/* The distro's xdg-desktop-portal takes its backends and portals.conf from the bundle only: PcWayland's
+		 * pc-portal, and gnome-keyring for secrets (README, "Session"). */
+		{ "XDG_DESKTOP_PORTAL_DIR", "/run/pc-x11/share/xdg-desktop-portal/portals" },
 		{ "XCURSOR_SIZE", cursor_size },
 		{ "QT_QPA_PLATFORMTHEME", "gtk3" },
 	};

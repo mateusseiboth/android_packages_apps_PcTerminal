@@ -114,6 +114,7 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | session bus, else | `/run/pc-x11/bin/dbus-daemon --config-file=/run/pc-x11/share/dbus-1/session.conf --address=unix:path=/run/user/1000/bus --nofork` | nothing: the X11 bundle |
 | system tray | `/run/pc-x11/bin/pc-tray`, which shows the apps' tray icons in Android's status bar | nothing: the X11 bundle |
 | notifications | `/run/pc-x11/bin/pc-notifications`, the session bus's `org.freedesktop.Notifications`, which shows the apps' notifications in Android | nothing: the X11 bundle |
+| portal | `/run/pc-x11/bin/pc-portal`, the backend of xdg-desktop-portal: Android's file picker, screenshots, printing, keeping the screen on, Android's look | nothing: the X11 bundle; `xdg-desktop-portal` for apps to reach it |
 | Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
@@ -135,7 +136,8 @@ Host trials (`--rootless`) map only container root, so they start no session.
 - **The X11 bundle.** `/system_ext/pc-x11`, bind-mounted read-only at `/run/pc-x11` in every container: Xwayland
   (with glamor, DRI3 and GLX, and its own Mesa with every Gallium driver), xwayland-satellite, xkbcomp with the XKB data, dbus-daemon, pc-tray and pc-tray-x11,
   each with its libraries and its own `ld.so` (`packages/apps/PcWayland/x11`), so they run on any distro and libc,
-  and `xdg-open`, a shell script.
+  `xdg-open`, a shell script, and the portal's data (`share/xdg-desktop-portal`, pc-portal's D-Bus service, the
+  "Android" desktop entry).
   `/run/pc-x11/bin` ends the default `PATH`, which is how the bundle's satellite finds its Xwayland.
 - **Links and files to Android.** The bundle's `xdg-open` hands a URL (http, https, mailto) or a file or folder of
   the home to the compositor, which opens it in Android: the default browser, the app of the file's type, Files
@@ -153,6 +155,12 @@ Host trials (`--rootless`) map only container root, so they start no session.
   `BRIDGE.md` and README, "Linux notifications"), where each Linux app has its own channel. It waits up to a
   minute for the session bus and, as long as it takes, for the compositor, keeping the notifications
   meanwhile.
+- **Portals.** `pc-portal` serves `org.freedesktop.impl.portal.desktop.capivaos` on the session bus for the
+  distro's `xdg-desktop-portal` (installed with Flatpak, or `dnf install xdg-desktop-portal`), which the default
+  `exec` environment points at the bundle's backends and `capivaos-portals.conf` (`XDG_CURRENT_DESKTOP=CapivaOS`,
+  `XDG_DESKTOP_PORTAL_DIR=/run/pc-x11/share/xdg-desktop-portal/portals`). Flatpak apps, Chrome and GTK apps get
+  Android's document picker, print dialog and screenshots, and Android's dark mode and accent (PcWayland's README,
+  "Portals"). Secrets need the distro's `gnome-keyring`.
 - **Flatpak.** It installs nothing without a system bus, so every container gets one (the bundle's dbus-daemon
   under the name `pc-system-bus`, so the daemon tells it from the session's; services own names as their
   `system.d` files allow, and nothing is activated). A person's `flatpak install` goes to their own

@@ -159,6 +159,12 @@ static void build_pipewire(struct command *c, program_paths paths) { add_arg(c, 
  * (/run/pc-wayland/bridge); it waits for the bus, and for the compositor. */
 static void build_notifications(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
+/* ---- the portal (PcWayland's x11/pc-portal) ------------------------------------------------- */
+
+/* The xdg-desktop-portal backend of the session (org.freedesktop.impl.portal.desktop.capivaos): file
+ * picker, screenshots, printing, inhibit and Android's look through the compositor's bridge. */
+static void build_portal(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+
 /* ---- PipeWire's Android sink ---------------------------------------------------------------- */
 
 /* Started by PipeWire itself once its socket listens: no systemd orders them here. */
@@ -273,6 +279,7 @@ static const struct piece PIECES[] = {
 	  NULL, 0, NULL },
 	{ "tray", { "pc-tray" }, { { { "pc-tray" }, build_tray, 1 } }, NULL, 0, NULL },
 	{ "notifications", { "pc-notifications" }, { { { "pc-notifications" }, build_notifications, 1 } }, NULL, 0, NULL },
+	{ "portal", { "pc-portal" }, { { { "pc-portal" }, build_portal, 1 } }, NULL, 0, NULL },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
 	{ "x11",
 	  { "xwayland-satellite" },

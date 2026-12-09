@@ -144,6 +144,7 @@ Default environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sb
 `BROWSER=/run/pc-x11/bin/xdg-open` (links and files to Android, see the README's Session),
 `XDG_CURRENT_DESKTOP=CapivaOS`,
 `XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:/var/lib/flatpak/exports/share:/run/pc-x11/share`,
+`XDG_DESKTOP_PORTAL_DIR=/run/pc-x11/share/xdg-desktop-portal/portals` (the bundle's portal backends, see the README's Session),
 `XCURSOR_SIZE` (the stored `cursor_size`, else 24), `QT_QPA_PLATFORMTHEME=gtk3`. `TZ` is not set: the time zone is
 `/etc/localtime` (see `settings`). `<uid>` is 1000 for the container's user and 0 for root.
 
