@@ -216,6 +216,8 @@ static int open_target(struct setup *u, const struct mount_step *s, char *path, 
 	int made = s->is_file ? openat(dir, base, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644) : mkdirat(dir, base, 0755);
 	if (s->is_file && made >= 0)
 		close(made);
+	if (!s->is_file && made == 0)
+		fchmodat(dir, base, 0755, 0); /* past the daemon's umask */
 	close(dir);
 	int fd = open_in_root(u->root_fd, s->target, O_PATH | O_NOFOLLOW, 0);
 	snprintf(path, cap, "/proc/self/fd/%d", fd);

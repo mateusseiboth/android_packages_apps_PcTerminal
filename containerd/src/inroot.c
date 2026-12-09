@@ -59,6 +59,10 @@ static int step_into(int root_fd, const char *prefix, const char *name, mode_t m
 	if (parent < 0)
 		return -1;
 	int made = !mkdirat(parent, name, mode);
+	/* The daemon's umask (077) would leave it 0700: mount points the container user reads, like
+	 * /run/pc-fonts, need the mode as asked. */
+	if (made)
+		fchmodat(parent, name, mode, 0);
 	int failed = !made && errno != EEXIST;
 	failed = failed || (made && on_created && on_created(ctx, parent, name));
 	close(parent);
