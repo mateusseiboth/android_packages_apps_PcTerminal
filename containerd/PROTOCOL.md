@@ -91,7 +91,7 @@ On failure nothing is left behind. Errors: `bad_name`, `bad_user`, `exists`, `no
 
 Starts the container's init, then the session of the container's user: a D-Bus session bus, PipeWire with
 `pipewire-pulse`, and `xwayland-satellite` on `:0`, each only when its programs are in the container (README,
-"Session"). A missing piece never fails the request. `dns` (optional, at most 3 IPv4 or IPv6 addresses) is written to the
+"Session"), and applies the stored Android settings (see `settings`). A missing piece never fails the request. `dns` (optional, at most 3 IPv4 or IPv6 addresses) is written to the
 container's `/etc/resolv.conf`; without it the file is left as it is. Starting a running container
 succeeds and only starts the session pieces that are not running. Errors: `not_found`, `start_failed`.
 
@@ -136,11 +136,16 @@ that are not running (see `start`) before the command.
   stdout and stderr are `/dev/null` and nothing is attached.
 
 Default environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin` (the X11 bundle last), `HOME`, `USER`,
-`LOGNAME`, `SHELL`, `LANG=C.UTF-8`, `TERM=xterm-256color` (with `pty`), `XDG_RUNTIME_DIR=/run/user/<uid>`,
+`LOGNAME`, `SHELL`, `LANG` (`<locale>.UTF-8` of the stored settings when the container has that locale, else
+`C.UTF-8`), `TERM=xterm-256color` (with `pty`), `XDG_RUNTIME_DIR=/run/user/<uid>`,
 `WAYLAND_DISPLAY=/run/pc-wayland/wayland-0`, `XDG_SESSION_TYPE=wayland`, `QT_QPA_PLATFORM=wayland;xcb`,
 `DISPLAY=:0`, `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`,
-`PULSE_SERVER=unix:/run/user/<uid>/pulse/native`, `container=pc-containerd`, `FLATPAK_USER_DIR=/var/lib/flatpak-user`. `<uid>` is 1000 for the
-container's user and 0 for root.
+`PULSE_SERVER=unix:/run/user/<uid>/pulse/native`, `container=pc-containerd`, `FLATPAK_USER_DIR=/var/lib/flatpak-user`,
+`BROWSER=/run/pc-x11/bin/xdg-open` (links and files to Android, see the README's Session),
+`XDG_CURRENT_DESKTOP=CapivaOS`,
+`XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:/var/lib/flatpak/exports/share:/run/pc-x11/share`,
+`XCURSOR_SIZE` (the stored `cursor_size`, else 24), `QT_QPA_PLATFORMTHEME=gtk3`. `TZ` is not set: the time zone is
+`/etc/localtime` (see `settings`). `<uid>` is 1000 for the container's user and 0 for root.
 
 Reply: `{"id":7,"ok":true,"pid":42}` (`pid` inside the container's pid namespace), plus `"fd":true` and
 the pty master with `pty`. The process is not tied to the connection: closing the socket does not stop
@@ -148,6 +153,30 @@ it. Closing the pty master hangs up the terminal (SIGHUP to its session).
 
 Errors: `not_found`, `start_failed`, `bad_user`, `exec_failed` (the command could not be run; `message`
 says why, e.g. `No such file or directory`).
+
+### `settings`
+
+Android's settings the caller's containers follow (README, "Android's settings"). The compositor sends them at login
+and whenever one changes. Every member is optional: a missing one keeps the stored value.
+
+`{"id":18,"cmd":"settings","locale":"pt_BR","time_zone":"America/Cuiaba","dark":true,"accent":"#6750a4","cursor_size":24}`
+-> `{"id":18,"ok":true,"applied":1}`
+
+- `locale`: language and territory as glibc names them, `[a-z]{2,3}` then optionally `_` and two capital letters or
+  three digits (`pt_BR`, `en`, `es_419`).
+- `time_zone`: an Olson id (`America/Cuiaba`); letters, digits, `/_+-`, no `..`.
+- `dark`: dark mode. `accent`: `#rrggbb`, Android's accent color (Monet's `system_accent1_500`); the daemon uses the
+  nearest GNOME accent color (blue, teal, green, yellow, orange, red, pink, purple, or slate for a gray).
+- `cursor_size`: 8 to 256, the pointer's size in pixels at scale 1 (24 for Android's default pointer).
+
+The daemon keeps them in `/data/linux/<userId>/settings.json` (root's, 0600) and, for each running container (their
+number is `applied`) and at every later start: writes `/etc/localtime` (a link to the distro's
+`/usr/share/zoneinfo/<zone>`, or the zone's TZif data from Android's tzdata when the distro has none) and Debian's
+`/etc/timezone` when it exists; makes the locale with `localedef` (as root) when glibc lacks it and has its sources;
+and runs, as the container's user, a script that sets `org.gnome.desktop.interface` `color-scheme`, `accent-color`,
+`cursor-size` and, when it is Adwaita, `gtk-theme` (Adwaita-dark in dark mode) with `gsettings`, once the session bus
+is up. `LANG` and `XCURSOR_SIZE` of later `exec` requests follow (see `exec`). Errors: `bad_request` (a value that is
+not valid; nothing is stored), `io`.
 
 ### `android_shell`
 
@@ -175,32 +204,68 @@ Sets the terminal size (`TIOCSWINSZ`; the command gets SIGWINCH). Errors: `no_fd
 
 ### `apps`
 
-The container's applications, from `/usr/share/applications/*.desktop` (and `/usr/local/share/...`), then
-Flatpak's from `/var/lib/flatpak/exports/share/applications` and `/var/lib/flatpak-user/exports/...` (an id
-already found hides the same id further on).
-The container does not have to be running.
+The container's applications: the `*.desktop` files of the XDG data folders of its user, best first (an id
+found first hides the same id further on, whatever that file says, so a `Hidden=true` copy in the home
+hides a system entry):
 
-`{"id":9,"cmd":"apps","name":"debian","locale":"pt_BR"}` ->
+1. `XDG_DATA_HOME`, default `~/.local/share` (the home is Android's storage, read also while the container
+   is stopped),
+2. `XDG_DATA_DIRS`, default `/usr/local/share:/usr/share`,
+3. Flatpak's exports, `/var/lib/flatpak/exports/share` and `/var/lib/flatpak-user/exports/share`.
+
+`XDG_DATA_HOME` and `XDG_DATA_DIRS` come from the container's `/etc/environment` (`KEY=value`, `$HOME/...`
+allowed) when it sets them. The container does not have to be running.
+
+`{"id":9,"cmd":"apps","name":"debian","locale":"pt_BR","version":2,"all":true}` ->
 
 ```json
 {"id":9,"ok":true,"apps":[
   {"id":"org.gnome.TextEditor","name":"Editor de texto","exec":"gnome-text-editor %U",
    "argv":["gnome-text-editor"],"icon":"org.gnome.TextEditor",
    "icon_path":"/usr/share/icons/hicolor/scalable/apps/org.gnome.TextEditor.svg","icon_format":"svg",
-   "terminal":false,"categories":["GNOME","GTK","Utility","TextEditor"]}
+   "terminal":false,"categories":["GNOME","GTK","Utility","TextEditor"],
+   "exec_args":["gnome-text-editor","%U"],"keywords":["Texto","Editor"],"mime_types":["text/plain"],
+   "startup_wm_class":null,"path":null,"no_display":false,
+   "file":"/usr/share/applications/org.gnome.TextEditor.desktop","source":"system","flatpak":null,
+   "actions":[{"id":"new-window","name":"Nova janela","exec":"gnome-text-editor --new-window",
+               "argv":["gnome-text-editor","--new-window"],"exec_args":["gnome-text-editor","--new-window"],
+               "icon":""}]}
 ]}
 ```
 
-- Only `Type=Application` entries without `NoDisplay=true` or `Hidden=true`. Sorted by `id`.
+Arguments: `locale` (optional) picks the translations; `version` (optional, default 1) is the reply's
+version: 1 gives the fields up to `categories`, exactly as before, 2 adds the rest; `all`
+(optional, default `false`) also lists the `NoDisplay=true` entries, which open files without a launcher
+entry. A daemon older than this ignores both and answers version 1: clients fall back to `argv`.
+
+- Only `Type=Application` entries with `Name` and `Exec`, without `Hidden=true`, whose `TryExec` program
+  exists (an absolute path, or found in the default `PATH` of `exec` plus Flatpak's `exports/bin`), and
+  without `OnlyShowIn` (containers have no `XDG_CURRENT_DESKTOP`, so `NotShowIn` hides nothing).
+  `NoDisplay=true` ones only with `all`. Sorted by `id`.
 - `id` is the desktop file id (file name without `.desktop`).
-- `name`: `Name[<locale>]`, else `Name[<language>]`, else `Name`. `locale` is optional.
+- `name`, `keywords` and each action's `name`: `Key[<ll_CC@mod>]`, else `Key[<ll_CC>]`, else
+  `Key[<ll>]`, else `Key`.
 - `argv`: `Exec` split by the Desktop Entry quoting rules, field codes (`%f %F %u %U %i %c %k`...)
   removed, `%%` turned into `%`. Run it with `exec`.
-- `icon_path`: a path inside the container: `Icon` when it is absolute, else the best file found in
-  `/usr/share/icons/hicolor/<size>/apps/` (PNG of 96 px or more preferred, the largest PNG first),
-  `scalable/apps` (SVG), then smaller PNGs, then `/usr/share/pixmaps`; each size also in Flatpak's
-  `exports/share/icons`. Links are followed inside the container's root. `icon_path` and `icon_format`
-  (`"png"`, `"svg"` or `"xpm"`) are `null` when nothing was found.
+- `exec_args` (2): the same words with the field codes kept where they are (also inside a word,
+  `--file=%f`) and a literal percent sign written `%%`. The client fills them: `%f` one path, `%F` the
+  paths as separate words, `%u`/`%U` the same as `file://` URIs, `%i` `--icon <Icon>` (nothing without an
+  icon), `%c` the name, `%k` `file`, `%%` `%`; the deprecated codes go away. Empty when `Exec` is malformed.
+- `keywords`, `mime_types`, `categories`: the `;` lists of `Keywords`, `MimeType` and `Categories`.
+- `startup_wm_class`: `StartupWMClass`, the `app_id` (Wayland) or `WM_CLASS` (X11) of the app's windows
+  when it is not the desktop id; `path`: `Path`, the folder to run it in; both `null` when not set.
+- `terminal`: `Terminal=true`, a program for a terminal (the compositor opens it in a Terminal tab).
+- `no_display` (2): `NoDisplay=true`, listed only with `all`.
+- `file` (2): the desktop file inside the container. `source` (2): where it comes from, which says how it is
+  uninstalled: `"user"` (the home), `"system"` (the distro's packages, or `/usr/local`), `"flatpak"` or
+  `"flatpak-user"`. `flatpak`: the Flatpak app id (`X-Flatpak`), or `null`.
+- `actions` (2): the `[Desktop Action <id>]` groups `Actions` names, in its order, with a `Name` and an
+  `Exec` (at most 8): `id`, `name`, `exec`, `argv`, `exec_args` as above, and `icon` (the name as written).
+- `icon_path`: a path inside the container: `Icon` when it is absolute, else the best file found in each
+  data folder's `icons/hicolor/<size>/apps/` (PNG of 96 px or more preferred, the largest PNG first),
+  `scalable/apps` (SVG), then smaller PNGs, then `pixmaps`. Links are followed inside the container's root
+  (the home's inside the home). `icon_path` and `icon_format` (`"png"`, `"svg"` or `"xpm"`) are `null`
+  when nothing was found.
 
 Errors: `not_found`.
 
@@ -212,8 +277,9 @@ The icon file of an app, opened read-only.
 `{"id":10,"cmd":"icon","name":"debian","path":"/usr/share/pixmaps/foo.png"}` ->
 `{"id":10,"ok":true,"fd":true,"format":"svg","size":4182}` + the fd.
 
-`path` must end in `.png`, `.svg` or `.xpm` and is resolved inside the container's root
-(symbolic links never leave it). At most 4 MiB. Errors: `not_found`, `no_icon`, `bad_request`.
+`app` is any id `apps` lists with `all`. `path` must end in `.png`, `.svg` or `.xpm` and is resolved inside
+the container's root, or inside the home for a path under `/home/<user>` (symbolic links never leave
+either). At most 4 MiB. Errors: `not_found`, `no_icon`, `bad_request`.
 
 ### `stats`
 
@@ -333,7 +399,12 @@ gives the volumes back to vold afterwards. Errors: `not_found`, `busy`, `share_f
 - Files: `/data/linux/<userId>/<name>/rootfs` and `/data/linux/<userId>/<name>/config.json`.
 - Ids: container uid/gid `n` (0..65535) is host uid/gid `2000000000 + userId * 100000 + n` (below 2^31: netd routes only uids up to 2147483647).
 - Shared with the container: `/data/media/<userId>` on `/home/<user>`, `/data/misc/pc-wayland/<userId>` on
-  `/run/pc-wayland`, `/dev/dri`, `/dev/snd` and `/dev/fuse` when present, the host network.
+  `/run/pc-wayland`, `/dev/dri`, `/dev/snd` and `/dev/fuse` when present, `/system/fonts` and `/product/fonts` on
+  `/run/pc-fonts/system` and `/run/pc-fonts/product` (read-only), the host network.
+- Sound pipes: before every start the daemon makes `/data/misc/pc-wayland/<userId>/audio` (0711) and in it the FIFOs
+  `<name>.out` (the container's PipeWire sink writes S16LE, 48 kHz, stereo) and `<name>.in` (the compositor writes the
+  microphone, S16LE, 48 kHz, mono), 0666, owned by the user's system uid like the folder; it removes them with the
+  container (`delete`) or its old name (`rename`). The compositor plays and records them (PcWayland's README, "Audio").
 - The compositor puts its socket at `/data/misc/pc-wayland/<userId>/wayland-0` (mode 0666, since the
   container's uids are not Android uids). pc-containerd makes that directory when the user's system uid
   connects (the compositor at login, before its first request) and at every container start, and puts it

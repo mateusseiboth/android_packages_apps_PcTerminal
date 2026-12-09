@@ -15,6 +15,7 @@
 
 #include "accounts.h"
 #include "ids.h"
+#include "mounts.h"
 #include "sys_compat.h"
 #include "util.h"
 
@@ -137,6 +138,30 @@ static void make_service_dirs(const struct container_files *f)
 		return; /* host trials map only uid 0 */
 }
 
+/* Android's fonts (mounts.c) for fontconfig: CJK, emoji and every script on any distro. Fontconfig picks them
+ * where the distro's own fonts lack a glyph; the distro's choices for sans, serif and mono stay. */
+static const char FONT_CONF[] =
+	"<?xml version=\"1.0\"?>\n"
+	"<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n"
+	"<!-- pc-containerd writes this file at every start: Android's fonts, read-only. -->\n"
+	"<fontconfig>\n"
+	"  <dir>" FONTS_ROOT "/system</dir>\n"
+	"  <dir>" FONTS_ROOT "/product</dir>\n"
+	"</fontconfig>\n";
+
+/* Only where fontconfig is installed: a later install gets it at the next start. */
+static void write_font_conf(const struct container_files *f)
+{
+	char path[PATH_MAX];
+	struct stat st;
+	build_path(f, "etc/fonts", path, sizeof path);
+	if (stat(path, &st) || !S_ISDIR(st.st_mode))
+		return;
+	build_path(f, "etc/fonts/conf.d", path, sizeof path);
+	if (!make_dirs(path, 0755))
+		write_text(f, "etc/fonts/conf.d/99-pc-android-fonts.conf", FONT_CONF, 0644);
+}
+
 int write_container_files(const struct container_files *f)
 {
 	char text[512];
@@ -152,6 +177,7 @@ int write_container_files(const struct container_files *f)
 	make_runtime_dir(f, CONTAINER_USER_ID);
 	prepare_display(f);
 	make_service_dirs(f);
+	write_font_conf(f);
 	return failed;
 }
 

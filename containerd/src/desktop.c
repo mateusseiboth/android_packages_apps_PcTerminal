@@ -12,8 +12,11 @@
 #include "inroot.h"
 
 #define ENTRY_MAX 65536
+#define LINE_MAX_BYTES 16384
 #define ICON_MAX_BYTES (4 * 1024 * 1024)
-#define APPS_MAX 1024
+#define APPS_MAX 2048
+#define GROUPS_MAX 16
+#define DATA_DIRS_MAX 12
 
 /* ---- Exec ------------------------------------------------------------------------------- */
 
@@ -21,7 +24,7 @@ struct splitter {
 	struct app_argv *a;
 	size_t len;      /* bytes used in buf */
 	int has_word;    /* the current argument has started (even if empty and quoted) */
-	int has_code;    /* the current argument is a lone field code so far */
+	int keeps_codes; /* split_exec_template: field codes stay, a literal % is written %% */
 };
 
 static int put_char(struct splitter *s, char c)
@@ -39,6 +42,11 @@ static int put_char(struct splitter *s, char c)
 	return 0;
 }
 
+static int put_pair(struct splitter *s, char first, char second)
+{
+	return put_char(s, first) || put_char(s, second);
+}
+
 static void end_word(struct splitter *s)
 {
 	if (s->has_word)
@@ -46,15 +54,17 @@ static void end_word(struct splitter *s)
 	s->has_word = 0;
 }
 
-/* %% is a percent sign; any other %x is a field code, which this launcher drops. */
+/* %% is a percent sign; any other %x is a field code, which argv drops and the template keeps. */
 static int put_percent(struct splitter *s, const char **p)
 {
 	char code = (*p)[1];
 	*p += code ? 2 : 1;
+	if (s->keeps_codes)
+		return code ? put_pair(s, '%', code) : 0;
 	return code == '%' ? put_char(s, '%') : 0;
 }
 
-/* Inside double quotes: \" \` \$ \\ are escapes, everything else is literal. */
+/* Inside double quotes: \" \` \$ \\ are escapes, everything else is literal (no field codes there). */
 static int put_quoted(struct splitter *s, const char **p)
 {
 	(*p)++;
@@ -63,7 +73,8 @@ static int put_quoted(struct splitter *s, const char **p)
 	while (**p && **p != '"') {
 		if (**p == '\\' && (*p)[1] && strchr("\"`$\\", (*p)[1]))
 			(*p)++;
-		if (put_char(s, *(*p)++))
+		char c = *(*p)++;
+		if (s->keeps_codes && c == '%' ? put_pair(s, '%', '%') : put_char(s, c))
 			return -1;
 	}
 	if (**p != '"')
@@ -72,9 +83,9 @@ static int put_quoted(struct splitter *s, const char **p)
 	return 0;
 }
 
-int split_exec(const char *exec, struct app_argv *a)
+static int split_words(const char *exec, struct app_argv *a, int keeps_codes)
 {
-	struct splitter s = { a, 0, 0, 0 };
+	struct splitter s = { a, 0, 0, keeps_codes };
 	*a = (struct app_argv){ 0 };
 	for (const char *p = exec; *p;) {
 		int failed = 0;
@@ -95,9 +106,19 @@ int split_exec(const char *exec, struct app_argv *a)
 	return a->argc ? 0 : -1;
 }
 
-/* ---- [Desktop Entry] -------------------------------------------------------------------- */
+int split_exec(const char *exec, struct app_argv *a)
+{
+	return split_words(exec, a, 0);
+}
 
-/* The Desktop Entry string escapes: \s \n \t \r \\ (Exec quoting comes after). */
+int split_exec_template(const char *exec, struct app_argv *a)
+{
+	return split_words(exec, a, 1);
+}
+
+/* ---- Desktop Entry files ---------------------------------------------------------------- */
+
+/* The Desktop Entry string escapes: \s \n \t \r \\ (Exec quoting comes after; \; stays for lists). */
 static void unescape_value(const char *in, char *out, size_t cap)
 {
 	static const char ESCAPES[][2] = { { 's', ' ' }, { 'n', '\n' }, { 't', '\t' }, { 'r', '\r' }, { '\\', '\\' } };
@@ -115,43 +136,106 @@ static void unescape_value(const char *in, char *out, size_t cap)
 	out[n] = 0;
 }
 
+/* The locale's names of a localized key, best first: ll_CC@mod as given, ll_CC, ll. */
+struct locale_names {
+	char names[3][64];
+};
+
+static void build_locale_names(const char *locale, struct locale_names *l)
+{
+	*l = (struct locale_names){ 0 };
+	if (!locale || !*locale)
+		return;
+	snprintf(l->names[0], sizeof l->names[0], "%s", locale);
+	snprintf(l->names[1], sizeof l->names[1], "%.*s", (int)strcspn(locale, ".@"), locale);
+	snprintf(l->names[2], sizeof l->names[2], "%.*s", (int)strcspn(locale, "_.@"), locale);
+}
+
+/* How well "Key[<tag>]" fits the locale: 4, 3, 2 for the names above, 1 for "Key", 0 not at all. */
+static int score_locale(const struct locale_names *l, const char *tag)
+{
+	if (!tag)
+		return 1;
+	for (int i = 0; i < 3; i++)
+		if (*l->names[i] && !strcmp(l->names[i], tag))
+			return 4 - i;
+	return 0;
+}
+
+/* One group's value: the value of the best fitting key seen so far. */
+struct value {
+	char *out;
+	size_t cap;
+	int score;
+};
+
 struct entry_keys {
-	char type[32], name[256], name_lang[256], name_locale[256], exec[1024], icon[256], categories[512];
+	char type[32], name[256], exec[1024], icon[256], categories[512], keywords[512], mime_types[8192];
+	char startup_wm_class[128], path[256], try_exec[512], flatpak[128], actions[512];
+	char only_show_in[256], not_show_in[256];
 	char no_display[8], hidden[8], terminal[8];
 };
 
-static void build_locale_keys(const char *locale, char *full, char *lang, size_t cap)
+struct action_keys {
+	char id[64], name[128], exec[1024], icon[128];
+};
+
+struct entry_file {
+	struct entry_keys entry;
+	struct action_keys groups[GROUPS_MAX];
+	int group_count;
+};
+
+struct key_slot {
+	const char *key;
+	int is_localized;
+	char *out;
+	size_t cap;
+};
+
+#define SLOT(k, localized, field) { k, localized, field, sizeof field }
+#define SLOTS_MAX 24
+
+static int pick_slot(const struct key_slot *slots, size_t count, const char *key, struct key_slot *slot)
 {
-	*full = *lang = 0;
-	if (!locale || !*locale)
-		return;
-	snprintf(full, cap, "Name[%s]", locale);
-	snprintf(lang, cap, "Name[%.*s]", (int)strcspn(locale, "_.@"), locale);
+	for (size_t i = 0; i < count; i++)
+		if (!strcmp(slots[i].key, key)) {
+			*slot = slots[i];
+			return (int)i;
+		}
+	return -1;
 }
 
-static void store_key(struct entry_keys *k, const char *key, const char *value, const char *full, const char *lang)
+/* The values the [Desktop Entry] group keeps (spec, "Recognized desktop entry keys"): the slot's
+ * index, or -1 for keys it does not keep. */
+static int find_entry_slot(struct entry_keys *k, const char *key, struct key_slot *slot)
 {
-	const struct {
-		const char *key;
-		char *out;
-		size_t cap;
-	} KEYS[] = {
-		{ "Type", k->type, sizeof k->type },
-		{ "Name", k->name, sizeof k->name },
-		{ full, k->name_locale, sizeof k->name_locale },
-		{ lang, k->name_lang, sizeof k->name_lang },
-		{ "Exec", k->exec, sizeof k->exec },
-		{ "Icon", k->icon, sizeof k->icon },
-		{ "Categories", k->categories, sizeof k->categories },
-		{ "NoDisplay", k->no_display, sizeof k->no_display },
-		{ "Hidden", k->hidden, sizeof k->hidden },
-		{ "Terminal", k->terminal, sizeof k->terminal },
+	const struct key_slot SLOTS[] = {
+		SLOT("Type", 0, k->type),
+		SLOT("Name", 1, k->name),
+		SLOT("Exec", 0, k->exec),
+		SLOT("Icon", 0, k->icon),
+		SLOT("Categories", 0, k->categories),
+		SLOT("Keywords", 1, k->keywords),
+		SLOT("MimeType", 0, k->mime_types),
+		SLOT("StartupWMClass", 0, k->startup_wm_class),
+		SLOT("Path", 0, k->path),
+		SLOT("TryExec", 0, k->try_exec),
+		SLOT("X-Flatpak", 0, k->flatpak),
+		SLOT("Actions", 0, k->actions),
+		SLOT("OnlyShowIn", 0, k->only_show_in),
+		SLOT("NotShowIn", 0, k->not_show_in),
+		SLOT("NoDisplay", 0, k->no_display),
+		SLOT("Hidden", 0, k->hidden),
+		SLOT("Terminal", 0, k->terminal),
 	};
-	for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
-		if (*KEYS[i].key && !strcmp(KEYS[i].key, key)) {
-			unescape_value(value, KEYS[i].out, KEYS[i].cap);
-			return;
-		}
+	return pick_slot(SLOTS, sizeof SLOTS / sizeof *SLOTS, key, slot);
+}
+
+static int find_action_slot(struct action_keys *k, const char *key, struct key_slot *slot)
+{
+	const struct key_slot SLOTS[] = { SLOT("Name", 1, k->name), SLOT("Exec", 0, k->exec), SLOT("Icon", 0, k->icon) };
+	return pick_slot(SLOTS, sizeof SLOTS / sizeof *SLOTS, key, slot);
 }
 
 static char *trim(char *s)
@@ -164,44 +248,306 @@ static char *trim(char *s)
 	return s;
 }
 
-static void read_entry_group(const char *text, const char *locale, struct entry_keys *k)
+/* What the line reader is filling: the entry, an action group, or nothing (other groups). */
+struct group_state {
+	struct entry_file *file;
+	struct action_keys *action; /* NULL in the entry */
+	int is_entry;
+	int scores[SLOTS_MAX];      /* the best locale score per slot of the current group */
+};
+
+static const char ACTION_PREFIX[] = "[Desktop Action ";
+
+static void open_group(struct group_state *g, const char *line)
 {
-	char full[96], lang[96], line[2048];
-	int in_entry = 0;
-	build_locale_keys(locale, full, lang, sizeof full);
+	size_t len = strlen(line), prefix = sizeof ACTION_PREFIX - 1;
+	memset(g->scores, 0, sizeof g->scores);
+	g->is_entry = !strcmp(line, "[Desktop Entry]");
+	g->action = NULL;
+	if (g->is_entry || strncmp(line, ACTION_PREFIX, prefix) || line[len - 1] != ']' || g->file->group_count == GROUPS_MAX)
+		return;
+	g->action = &g->file->groups[g->file->group_count++];
+	snprintf(g->action->id, sizeof g->action->id, "%.*s", (int)(len - prefix - 1), line + prefix);
+}
+
+/* "Key[tag]" -> "Key" and "tag" (NULL without one). */
+static const char *split_key(char *key)
+{
+	char *open = strchr(key, '[');
+	size_t len = strlen(key);
+	if (!open || key[len - 1] != ']')
+		return NULL;
+	*open = 0;
+	key[len - 1] = 0;
+	return open + 1;
+}
+
+static void store_value(struct group_state *g, const struct locale_names *l, char *key, const char *value)
+{
+	struct key_slot slot;
+	const char *tag = split_key(key);
+	int index = g->is_entry ? find_entry_slot(&g->file->entry, key, &slot)
+				: g->action ? find_action_slot(g->action, key, &slot) : -1;
+	if (index < 0 || (tag && !slot.is_localized))
+		return;
+	int score = score_locale(l, tag), *best = &g->scores[index];
+	if (!score || score < *best)
+		return;
+	*best = score;
+	unescape_value(value, slot.out, slot.cap);
+}
+
+static void read_groups(const char *text, const char *locale, struct entry_file *file)
+{
+	static char line[LINE_MAX_BYTES];
+	struct locale_names l;
+	struct group_state g = { file, NULL, 0, { 0 } };
+	build_locale_names(locale, &l);
 	for (const char *p = text; *p;) {
 		size_t len = strcspn(p, "\n");
 		snprintf(line, sizeof line, "%.*s", (int)len, p);
 		p += len + (p[len] == '\n');
-		char *l = trim(line), *eq = strchr(l, '=');
-		if (*l == '[') {
-			in_entry = !strcmp(l, "[Desktop Entry]");
+		char *t = trim(line), *eq = strchr(t, '=');
+		if (*t == '[') {
+			open_group(&g, t);
 			continue;
 		}
-		if (!in_entry || *l == '#' || !eq)
+		if (*t == '#' || !eq)
 			continue;
 		*eq = 0;
-		store_key(k, trim(l), trim(eq + 1), full, lang);
+		store_value(&g, &l, trim(t), trim(eq + 1));
 	}
 }
 
-static const char *pick_name(const struct entry_keys *k)
+/* ---- lists (Categories=A;B;) ------------------------------------------------------------ */
+
+/* Calls each item of a ';' list until it returns nonzero; that value, or 0. */
+static int each_item(const char *list, int (*fn)(const char *item, void *ctx), void *ctx)
 {
-	return *k->name_locale ? k->name_locale : *k->name_lang ? k->name_lang : k->name;
+	char item[256];
+	for (const char *p = list; *p;) {
+		size_t len = strcspn(p, ";");
+		snprintf(item, sizeof item, "%.*s", (int)len, p);
+		p += len + (p[len] == ';');
+		int result = *item ? fn(item, ctx) : 0;
+		if (result)
+			return result;
+	}
+	return 0;
+}
+
+static int is_same_text(const char *item, void *ctx)
+{
+	return !strcmp(item, (const char *)ctx);
+}
+
+static int has_item(const char *list, const char *item)
+{
+	return each_item(list, is_same_text, (void *)item);
+}
+
+/* This desktop's names for OnlyShowIn/NotShowIn: none, as containers have no XDG_CURRENT_DESKTOP; so an
+ * entry only for named desktops is not shown (as GLib does without one) and NotShowIn hides nothing. */
+static const char *const DESKTOP_NAMES[] = { NULL };
+
+static int is_for_this_desktop(const struct entry_keys *k)
+{
+	int is_listed = !*k->only_show_in, is_excluded = 0;
+	for (const char *const *name = DESKTOP_NAMES; *name; name++) {
+		is_listed = is_listed || has_item(k->only_show_in, *name);
+		is_excluded = is_excluded || has_item(k->not_show_in, *name);
+	}
+	return is_listed && !is_excluded;
+}
+
+/* ---- [Desktop Entry] -------------------------------------------------------------------- */
+
+static const struct action_keys *find_group(const struct entry_file *f, const char *id)
+{
+	for (int i = 0; i < f->group_count; i++)
+		if (!strcmp(f->groups[i].id, id))
+			return &f->groups[i];
+	return NULL;
+}
+
+struct action_fill {
+	const struct entry_file *file;
+	struct desktop_app *app;
+};
+
+static int add_action(const char *id, void *ctx)
+{
+	struct action_fill *fill = ctx;
+	const struct action_keys *group = find_group(fill->file, id);
+	if (!group || !*group->name || !*group->exec)
+		return 0;
+	struct desktop_action *a = &fill->app->actions[fill->app->action_count++];
+	snprintf(a->id, sizeof a->id, "%s", group->id);
+	snprintf(a->name, sizeof a->name, "%s", group->name);
+	snprintf(a->exec, sizeof a->exec, "%s", group->exec);
+	snprintf(a->icon, sizeof a->icon, "%s", group->icon);
+	return fill->app->action_count == APP_ACTIONS_MAX;
+}
+
+static int is_shown_application(const struct entry_keys *k)
+{
+	return !strcmp(k->type, "Application") && *k->exec && *k->name && strcmp(k->hidden, "true") && is_for_this_desktop(k);
+}
+
+int parse_desktop_file(const char *text, const char *locale, struct desktop_app *app)
+{
+	static struct entry_file f;
+	memset(&f, 0, sizeof f);
+	read_groups(text, locale, &f);
+	const struct entry_keys *k = &f.entry;
+	if (!is_shown_application(k))
+		return -1;
+	*app = (struct desktop_app){ .terminal = !strcmp(k->terminal, "true"), .no_display = !strcmp(k->no_display, "true") };
+	snprintf(app->name, sizeof app->name, "%s", k->name);
+	snprintf(app->exec, sizeof app->exec, "%s", k->exec);
+	snprintf(app->icon, sizeof app->icon, "%s", k->icon);
+	snprintf(app->categories, sizeof app->categories, "%s", k->categories);
+	snprintf(app->keywords, sizeof app->keywords, "%s", k->keywords);
+	snprintf(app->mime_types, sizeof app->mime_types, "%s", k->mime_types);
+	snprintf(app->startup_wm_class, sizeof app->startup_wm_class, "%s", k->startup_wm_class);
+	snprintf(app->path, sizeof app->path, "%s", k->path);
+	snprintf(app->flatpak, sizeof app->flatpak, "%s", k->flatpak);
+	snprintf(app->try_exec, sizeof app->try_exec, "%.255s", k->try_exec);
+	struct action_fill fill = { &f, app };
+	each_item(k->actions, add_action, &fill);
+	return 0;
 }
 
 int parse_desktop_entry(const char *text, const char *locale, struct desktop_app *app)
 {
-	struct entry_keys k = { 0 };
-	read_entry_group(text, locale, &k);
-	if (strcmp(k.type, "Application") || !*k.exec || !*k.name || !strcmp(k.no_display, "true") || !strcmp(k.hidden, "true"))
+	return parse_desktop_file(text, locale, app) || app->no_display ? -1 : 0;
+}
+
+/* ---- places ----------------------------------------------------------------------------- */
+
+/* A path inside the container, opened in the home when it is under it, else in the rootfs. */
+static int open_place(const struct app_places *p, const char *path, int flags)
+{
+	char rel[1024];
+	size_t n = p->home ? strlen(p->home) : 0;
+	int is_home = p->home_fd >= 0 && n && !strncmp(path, p->home, n) && (path[n] == '/' || !path[n]);
+	if (normalize_rel(is_home ? path + n : path, rel, sizeof rel))
 		return -1;
-	*app = (struct desktop_app){ .terminal = !strcmp(k.terminal, "true") };
-	snprintf(app->name, sizeof app->name, "%s", pick_name(&k));
-	snprintf(app->exec, sizeof app->exec, "%s", k.exec);
-	snprintf(app->icon, sizeof app->icon, "%s", k.icon);
-	snprintf(app->categories, sizeof app->categories, "%s", k.categories);
+	return open_in_root(is_home ? p->home_fd : p->root_fd, rel, flags, 0);
+}
+
+/* Links are followed, inside the container's root (open_in_root): Flatpak exports its apps' icons and
+ * entries as links into each app's own files. */
+static int is_regular_place(const struct app_places *p, const char *path, int needs_exec)
+{
+	struct stat st;
+	int fd = open_place(p, path, O_RDONLY | O_NONBLOCK);
+	int ok = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && (!needs_exec || (st.st_mode & 0111));
+	if (fd >= 0)
+		close(fd);
+	return ok;
+}
+
+static int read_place(const struct app_places *p, const char *path, char *out, size_t cap)
+{
+	int fd = open_place(p, path, O_RDONLY | O_NONBLOCK);
+	ssize_t n = fd >= 0 ? read(fd, out, cap - 1) : -1;
+	if (fd >= 0)
+		close(fd);
+	out[n > 0 ? n : 0] = 0;
+	return n > 0 ? 0 : -1;
+}
+
+/* TryExec: a program the app needs, by absolute path or in the default PATH (PROTOCOL.md, "exec"). */
+static const char *const PATH_DIRS[] = { "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin",
+					 "/var/lib/flatpak/exports/bin", "/var/lib/flatpak-user/exports/bin" };
+
+static int has_program(const struct app_places *p, const char *program)
+{
+	char path[1024];
+	if (!*program || strchr(program, '/'))
+		return !*program || is_regular_place(p, program, 1);
+	for (size_t i = 0; i < sizeof PATH_DIRS / sizeof *PATH_DIRS; i++) {
+		snprintf(path, sizeof path, "%s/%s", PATH_DIRS[i], program);
+		if (is_regular_place(p, path, 1))
+			return 1;
+	}
 	return 0;
+}
+
+/* The XDG data folders, best first: XDG_DATA_HOME, XDG_DATA_DIRS (both from the container's
+ * /etc/environment when it sets them), then what Flatpak exports, system-wide and for the user
+ * (FLATPAK_USER_DIR, runtime.c): the distro's own packages hide a Flatpak app of the same id. */
+struct data_dirs {
+	char dirs[DATA_DIRS_MAX][256];
+	int count;
+};
+
+static void add_data_dir(struct data_dirs *d, const char *home, const char *dir)
+{
+	char path[256];
+	int has_home = !strncmp(dir, "$HOME", 5) && (dir[5] == '/' || !dir[5]);
+	snprintf(path, sizeof path, "%s%s", has_home ? home : "", dir + (has_home ? 5 : 0));
+	if (*path != '/' || d->count == DATA_DIRS_MAX || (has_home && !*home))
+		return;
+	for (int i = 0; i < d->count; i++)
+		if (!strcmp(d->dirs[i], path))
+			return;
+	snprintf(d->dirs[d->count++], sizeof d->dirs[0], "%s", path);
+}
+
+/* KEY=value or KEY="value" of /etc/environment (pam_env's simple form); "" when not set. */
+static void find_environment(const char *text, const char *key, char *out, size_t cap)
+{
+	size_t n = strlen(key);
+	*out = 0;
+	for (const char *p = text; *p;) {
+		size_t len = strcspn(p, "\n");
+		if (!strncmp(p, key, n) && p[n] == '=') {
+			const char *v = p + n + 1;
+			size_t vlen = len - n - 1;
+			int quoted = vlen >= 2 && (*v == '"' || *v == '\'') && v[vlen - 1] == *v;
+			snprintf(out, cap, "%.*s", (int)(vlen - 2 * quoted), v + quoted);
+		}
+		p += len + (p[len] == '\n');
+	}
+}
+
+static void add_dir_list(struct data_dirs *d, const char *home, const char *list)
+{
+	char dir[256];
+	for (const char *p = list; *p;) {
+		size_t len = strcspn(p, ":");
+		snprintf(dir, sizeof dir, "%.*s", (int)len, p);
+		p += len + (p[len] == ':');
+		add_data_dir(d, home, dir);
+	}
+}
+
+static void find_data_dirs(const struct app_places *p, struct data_dirs *d)
+{
+	static char environment[8192];
+	char data_home[256], data_dirs[1024];
+	const char *home = p->home ? p->home : "";
+	*d = (struct data_dirs){ 0 };
+	read_place(p, "/etc/environment", environment, sizeof environment);
+	find_environment(environment, "XDG_DATA_HOME", data_home, sizeof data_home);
+	find_environment(environment, "XDG_DATA_DIRS", data_dirs, sizeof data_dirs);
+	add_data_dir(d, home, *data_home ? data_home : "$HOME/.local/share");
+	add_dir_list(d, home, *data_dirs ? data_dirs : "/usr/local/share:/usr/share");
+	add_data_dir(d, home, "/var/lib/flatpak/exports/share");
+	add_data_dir(d, home, "/var/lib/flatpak-user/exports/share");
+}
+
+/* Where an entry comes from: what removes it (README, "Uninstalling"). */
+static const char *find_source(const struct app_places *p, const char *dir)
+{
+	size_t n = p->home ? strlen(p->home) : 0;
+	if (n && !strncmp(dir, p->home, n) && dir[n] == '/')
+		return "user";
+	if (strstr(dir, "/flatpak-user/exports/"))
+		return "flatpak-user";
+	return strstr(dir, "/flatpak/exports/") ? "flatpak" : "system";
 }
 
 /* ---- icons ------------------------------------------------------------------------------ */
@@ -222,9 +568,8 @@ static const char *find_format(const char *path)
 	return NULL;
 }
 
-/* Where an icon name is looked for, best first: big PNGs, SVG, small PNGs, then pixmaps; each in the
- * distro's share and in what Flatpak exports from its apps. */
-static const char *const ICON_ROOTS[] = { "usr/share", "var/lib/flatpak/exports/share", "var/lib/flatpak-user/exports/share" };
+/* Where an icon name is looked for, best first: big PNGs, SVG, small PNGs, then pixmaps; each in every
+ * data folder (the distro's share, the user's, what Flatpak exports from its apps). */
 static const char *const ICON_PLACES[] = {
 	"icons/hicolor/512x512/apps/%s.png", "icons/hicolor/256x256/apps/%s.png", "icons/hicolor/192x192/apps/%s.png",
 	"icons/hicolor/128x128/apps/%s.png", "icons/hicolor/96x96/apps/%s.png",   "icons/hicolor/scalable/apps/%s.svg",
@@ -233,62 +578,47 @@ static const char *const ICON_PLACES[] = {
 	"pixmaps/%s.png",		     "pixmaps/%s.svg",			  "pixmaps/%s.xpm",
 };
 
-/* Links are followed, inside the container's root (open_in_root): Flatpak exports its apps' icons and
- * entries as links into each app's own files. */
-static int is_regular_in_root(int root_fd, const char *rel, long long *size)
+static void set_icon(struct desktop_app *app, const char *path)
 {
-	struct stat st;
-	int fd = open_in_root(root_fd, rel, O_RDONLY | O_NONBLOCK, 0);
-	int ok = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode);
-	*size = ok ? st.st_size : 0;
-	if (fd >= 0)
-		close(fd);
-	return ok;
+	snprintf(app->icon_path, sizeof app->icon_path, "%.511s", path);
+	app->icon_format = find_format(path);
 }
 
-static void set_icon(struct desktop_app *app, const char *rel)
+static void find_app_icon(const struct app_places *p, const struct data_dirs *d, struct desktop_app *app)
 {
-	snprintf(app->icon_path, sizeof app->icon_path, "/%.510s", rel);
-	app->icon_format = find_format(rel);
-}
-
-static void find_app_icon(int root_fd, struct desktop_app *app)
-{
-	char name[256], rel[512];
-	long long size;
+	char name[256], path[1024], place[128];
 	app->icon_path[0] = 0;
 	app->icon_format = NULL;
 	if (app->icon[0] == '/') {
-		if (find_format(app->icon) && !normalize_rel(app->icon, rel, sizeof rel) && is_regular_in_root(root_fd, rel, &size))
-			set_icon(app, rel);
+		if (find_format(app->icon) && !normalize_rel(app->icon, name, sizeof name) && is_regular_place(p, app->icon, 0)) {
+			snprintf(path, sizeof path, "/%s", name);
+			set_icon(app, path);
+		}
 		return;
 	}
 	snprintf(name, sizeof name, "%s", app->icon);
-	const char *format = find_format(name);
-	if (format)
+	if (find_format(name))
 		name[strlen(name) - 4] = 0;
 	if (!*name || strchr(name, '/'))
 		return;
 	for (size_t i = 0; i < sizeof ICON_PLACES / sizeof *ICON_PLACES; i++)
-		for (size_t r = 0; r < sizeof ICON_ROOTS / sizeof *ICON_ROOTS; r++) {
-			char place[128];
-			snprintf(place, sizeof place, "%s/%s", ICON_ROOTS[r], ICON_PLACES[i]);
-			snprintf(rel, sizeof rel, place, name);
-			if (is_regular_in_root(root_fd, rel, &size)) {
-				set_icon(app, rel);
+		for (int r = 0; r < d->count; r++) {
+			snprintf(place, sizeof place, "%s/%s", "%s", ICON_PLACES[i]);
+			snprintf(path, sizeof path, place, d->dirs[r], name);
+			if (is_regular_place(p, path, 0)) {
+				set_icon(app, path);
 				return;
 			}
 		}
 }
 
-int open_icon(int root_fd, const char *path, const char **format, int *size)
+int open_icon_in(const struct app_places *p, const char *path, const char **format, int *size)
 {
-	char rel[512];
 	struct stat st;
 	*format = find_format(path);
-	if (!*format || normalize_rel(path, rel, sizeof rel))
+	if (!*format)
 		return -1;
-	int fd = open_in_root(root_fd, rel, O_RDONLY | O_NONBLOCK, 0);
+	int fd = open_place(p, path, O_RDONLY | O_NONBLOCK);
 	if (fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size <= ICON_MAX_BYTES) {
 		*size = (int)st.st_size;
 		return fd;
@@ -298,30 +628,46 @@ int open_icon(int root_fd, const char *path, const char **format, int *size)
 	return -1;
 }
 
-/* ---- listing ---------------------------------------------------------------------------- */
-
-/* Local apps first: an id found there hides the same id in usr/share, and the distro's own packages
- * hide a Flatpak app of the same id (Flatpak exports its apps' entries in var/lib/flatpak/exports, and
- * the user's in var/lib/flatpak-user/exports: FLATPAK_USER_DIR, runtime.c). */
-static const char *const APP_DIRS[] = { "usr/local/share/applications", "usr/share/applications",
-					"var/lib/flatpak/exports/share/applications",
-					"var/lib/flatpak-user/exports/share/applications" };
-
-static int read_in_root(int root_fd, const char *rel, char *out, size_t cap)
+int open_icon(int root_fd, const char *path, const char **format, int *size)
 {
-	int fd = open_in_root(root_fd, rel, O_RDONLY | O_NONBLOCK, 0);
-	ssize_t n = fd >= 0 ? read(fd, out, cap - 1) : -1;
-	if (fd >= 0)
-		close(fd);
-	out[n > 0 ? n : 0] = 0;
-	return n > 0 ? 0 : -1;
+	struct app_places p = { root_fd, -1, "" };
+	return open_icon_in(&p, path, format, size);
 }
 
-static int has_id(const struct desktop_app *apps, int n, const char *id)
+/* ---- listing ---------------------------------------------------------------------------- */
+
+/* Every file of an id seen so far takes a place in the list; is_shadow marks the ones that are not
+ * listed (Hidden, another desktop's, no application) but still hide the same id further on. */
+struct app_list {
+	struct desktop_app *apps;
+	char (*shadows)[128]; /* ids of files that hide later ones without being listed */
+	int count, shadow_count, cap;
+};
+
+static int has_id(const struct app_list *l, const char *id)
 {
-	for (int i = 0; i < n; i++)
-		if (!strcmp(apps[i].id, id))
+	for (int i = 0; i < l->count; i++)
+		if (!strcmp(l->apps[i].id, id))
 			return 1;
+	for (int i = 0; i < l->shadow_count; i++)
+		if (!strcmp(l->shadows[i], id))
+			return 1;
+	return 0;
+}
+
+static int grow(struct app_list *l)
+{
+	if (l->count < l->cap)
+		return 0;
+	int cap = l->cap ? l->cap * 2 : 64;
+	struct desktop_app *apps = cap <= APPS_MAX ? realloc(l->apps, (size_t)cap * sizeof *apps) : NULL;
+	char(*shadows)[128] = apps ? realloc(l->shadows, (size_t)cap * sizeof *shadows) : NULL;
+	if (apps)
+		l->apps = apps;
+	if (!shadows)
+		return -1;
+	l->shadows = shadows;
+	l->cap = cap;
 	return 0;
 }
 
@@ -331,30 +677,46 @@ static int is_desktop_file(const char *name, size_t cap)
 	return len > 8 && len - 8 < cap && !strcmp(name + len - 8, ".desktop");
 }
 
-static int add_dir_apps(int root_fd, const char *dir, const char *locale, struct desktop_app *apps, int n)
+struct dir_scan {
+	const struct app_places *places;
+	const char *locale;
+	const char *dir; /* the data folder's applications/, inside the container */
+	const char *source;
+};
+
+static void add_file(const struct dir_scan *s, struct app_list *l, const char *file_name)
 {
 	static char text[ENTRY_MAX];
-	char rel[512];
-	int fd = open_in_root(root_fd, dir, O_RDONLY | O_DIRECTORY, 0);
+	char id[128], path[1024];
+	snprintf(id, sizeof id, "%.*s", (int)(strlen(file_name) - 8), file_name);
+	snprintf(path, sizeof path, "%s/%s", s->dir, file_name);
+	if (has_id(l, id) || grow(l) || read_place(s->places, path, text, sizeof text))
+		return;
+	struct desktop_app *app = &l->apps[l->count];
+	int is_listed = !parse_desktop_file(text, s->locale, app);
+	if (!is_listed) {
+		snprintf(l->shadows[l->shadow_count++], sizeof *l->shadows, "%s", id);
+		return;
+	}
+	snprintf(app->id, sizeof app->id, "%s", id);
+	snprintf(app->file, sizeof app->file, "%.511s", path);
+	app->source = s->source;
+	l->count++;
+}
+
+static void add_dir_apps(const struct dir_scan *s, struct app_list *l)
+{
+	int fd = open_place(s->places, s->dir, O_RDONLY | O_DIRECTORY);
 	DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
 	if (!d) {
 		if (fd >= 0)
 			close(fd);
-		return n;
+		return;
 	}
-	for (struct dirent *e; n < APPS_MAX && (e = readdir(d));) {
-		char id[128];
-		if (!is_desktop_file(e->d_name, sizeof id))
-			continue;
-		snprintf(id, sizeof id, "%.*s", (int)(strlen(e->d_name) - 8), e->d_name);
-		snprintf(rel, sizeof rel, "%s/%s", dir, e->d_name);
-		if (has_id(apps, n, id) || read_in_root(root_fd, rel, text, sizeof text) || parse_desktop_entry(text, locale, &apps[n]))
-			continue;
-		snprintf(apps[n].id, sizeof apps[n].id, "%s", id);
-		n++;
-	}
+	for (struct dirent *e; (e = readdir(d));)
+		if (is_desktop_file(e->d_name, 128))
+			add_file(s, l, e->d_name);
 	closedir(d);
-	return n;
 }
 
 static int compare_ids(const void *a, const void *b)
@@ -362,24 +724,41 @@ static int compare_ids(const void *a, const void *b)
 	return strcmp(((const struct desktop_app *)a)->id, ((const struct desktop_app *)b)->id);
 }
 
+/* Kept: an argv, the program TryExec names, and a launcher entry unless with_hidden. */
+static int is_kept(const struct app_places *p, struct desktop_app *app, int with_hidden)
+{
+	return (with_hidden || !app->no_display) && !split_exec(app->exec, &app->argv) && has_program(p, app->try_exec);
+}
+
+int list_apps_in(const struct app_places *p, const char *locale, int with_hidden, struct desktop_app **apps)
+{
+	struct app_list l = { 0 };
+	struct data_dirs d;
+	char dir[512];
+	find_data_dirs(p, &d);
+	for (int i = 0; i < d.count; i++) {
+		snprintf(dir, sizeof dir, "%s/applications", d.dirs[i]);
+		struct dir_scan s = { p, locale, dir, find_source(p, d.dirs[i]) };
+		add_dir_apps(&s, &l);
+	}
+	free(l.shadows);
+	qsort(l.apps, (size_t)l.count, sizeof *l.apps, compare_ids);
+	int kept = 0;
+	for (int i = 0; i < l.count; i++) {
+		if (!is_kept(p, &l.apps[i], with_hidden))
+			continue;
+		find_app_icon(p, &d, &l.apps[i]);
+		if (kept != i)
+			l.apps[kept] = l.apps[i];
+		split_exec(l.apps[kept].exec, &l.apps[kept].argv); /* argv points into the moved copy */
+		kept++;
+	}
+	*apps = l.apps ? l.apps : calloc(1, sizeof **apps);
+	return *apps ? kept : -1;
+}
+
 int list_apps(int root_fd, const char *locale, struct desktop_app **apps)
 {
-	struct desktop_app *list = calloc(APPS_MAX, sizeof *list);
-	int n = 0;
-	for (size_t i = 0; list && i < sizeof APP_DIRS / sizeof *APP_DIRS; i++)
-		n = add_dir_apps(root_fd, APP_DIRS[i], locale, list, n);
-	qsort(list, (size_t)n, sizeof *list, compare_ids);
-	int shown = 0;
-	for (int i = 0; i < n; i++) {
-		if (split_exec(list[i].exec, &list[i].argv))
-			continue;
-		find_app_icon(root_fd, &list[i]);
-		if (shown != i) {
-			list[shown] = list[i];
-			split_exec(list[shown].exec, &list[shown].argv); /* argv points into the moved copy */
-		}
-		shown++;
-	}
-	*apps = list;
-	return list ? shown : -1;
+	struct app_places p = { root_fd, -1, "" };
+	return list_apps_in(&p, locale, 0, apps);
 }

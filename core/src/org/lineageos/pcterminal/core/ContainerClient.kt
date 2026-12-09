@@ -42,9 +42,18 @@ class ContainerClient<F>(private val transport: Transport<F>) {
     fun rename(name: String, newName: String): DaemonResult<Container> =
         request(mapOf("cmd" to "rename", "name" to name, "new_name" to newName)) { reply -> reply.containerOf() }
 
-    fun openShell(name: String, rows: Int, cols: Int, asRoot: Boolean = false): DaemonResult<Shell<F>> {
+    /** The login shell, or [argv] (a Linux app made for a terminal) run in [cwd] when given. */
+    fun openShell(
+        name: String,
+        rows: Int,
+        cols: Int,
+        asRoot: Boolean = false,
+        argv: List<String>? = null,
+        cwd: String? = null,
+    ): DaemonResult<Shell<F>> {
         val user = if (asRoot) mapOf("user" to "root") else emptyMap()
-        return request(mapOf("cmd" to "exec", "name" to name, "pty" to true, "rows" to rows, "cols" to cols) + user) { reply ->
+        val command = listOfNotNull(argv?.let { "argv" to it }, cwd?.let { "cwd" to it }).toMap()
+        return request(mapOf("cmd" to "exec", "name" to name, "pty" to true, "rows" to rows, "cols" to cols) + user + command) { reply ->
             Shell(reply.long("pid") ?: 0, transport.takeFd() ?: throw IOException("no pty"))
         }
     }

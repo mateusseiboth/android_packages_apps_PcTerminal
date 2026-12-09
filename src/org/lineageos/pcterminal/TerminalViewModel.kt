@@ -148,6 +148,28 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * A Linux app made for a terminal (Terminal=true in its desktop entry), opened from the launcher by the
+     * compositor: [argv] runs in a new tab of [name], in [cwd] or the home. The tab closes when it ends.
+     */
+    fun runCommand(name: String, argv: List<String>, cwd: String?) {
+        if (argv.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            withBusy(name) {
+                val (rows, cols) = lastSize
+                val dns = findDnsServers(getApplication())
+                val opened = DaemonConnection.withClient { client ->
+                    client.start(name, dns)
+                    client.openShell(name, rows, cols, argv = argv, cwd = cwd)
+                }
+                when (val result = opened) {
+                    is DaemonResult.Ok -> addTab(TerminalTab(name, false, result.value.pty, rows, cols, ::sendResize))
+                    is DaemonResult.Failed -> state.update { it.copy(error = result.error) }
+                }
+            }
+        }
+    }
+
     /** A shell on Android itself, as adb shell gives it: su takes it to root. */
     fun openAndroidShell() {
         if (!state.value.canOpenAndroidShell) return

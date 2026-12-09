@@ -113,26 +113,46 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | session bus | `dbus-daemon --session --address=unix:path=/run/user/1000/bus --nofork` | `dbus-daemon` / `dbus-daemon` / `dbus` |
 | session bus, else | `/run/pc-x11/bin/dbus-daemon --config-file=/run/pc-x11/share/dbus-1/session.conf --address=unix:path=/run/user/1000/bus --nofork` | nothing: the X11 bundle |
 | system tray | `/run/pc-x11/bin/pc-tray`, which shows the apps' tray icons in Android's status bar | nothing: the X11 bundle |
+| notifications | `/run/pc-x11/bin/pc-notifications`, the session bus's `org.freedesktop.Notifications`, which shows the apps' notifications in Android | nothing: the X11 bundle |
+| Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
 | X11, without the bundle | `xwayland-satellite :0` | `xwayland-satellite`, `xorg-x11-server-Xwayland` / `xwayland` and a built satellite / `xwayland-satellite`, `xorg-xwayland` |
 | system tray of old X11 apps | `/run/pc-x11/bin/pc-tray-x11`, the XEmbed tray of display `:0` | nothing: the X11 bundle |
 
-- **Sound.** Before it starts PipeWire the daemon writes `/etc/pipewire/pipewire.conf.d/pc-android.conf` (owned
-  by container root, 0644): `libpipewire-module-pipe-tunnel` as a sink named `android` (S16LE, 48 kHz,
-  `[ FL FR ]`, `priority.session = 3000`, so it is the default) writing to `/run/pc-wayland/audio-out`, and a
-  `context.exec` for `wireplumber` and `pipewire-pulse` when they are there (PipeWire starts them once its
-  socket listens; nothing else would order them). The compositor makes that FIFO (0666) and plays what
-  arrives through `AudioTrack`; the daemon never makes it, and the module is `nofail`, so PipeWire runs without
-  it. PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
+- **Sound.** Each container has its own pair of FIFOs, which the daemon makes before every start (`src/audio.c`):
+  `/run/pc-wayland/audio/<name>.out` and `<name>.in` (`/data/misc/pc-wayland/<user>/audio/` on Android; 0666, owned
+  by the user's system uid; removed with the container or its old name). They must be there before PipeWire:
+  its pipe module makes a missing FIFO itself, which it cannot in the compositor's folder, and then loads no sink
+  at all. Before it starts PipeWire the daemon writes `/etc/pipewire/pipewire.conf.d/pc-android.conf` (owned by
+  container root, 0644): `libpipewire-module-pipe-tunnel` as a sink named `android` (S16LE, 48 kHz, `[ FL FR ]`)
+  writing `<name>.out` and as a source named `android-mic` (S16LE, 48 kHz, `[ MONO ]`) reading `<name>.in`, both
+  with `priority.session = 3000`, so they are the defaults, and a `context.exec` for `wireplumber` and
+  `pipewire-pulse` when they are there (PipeWire starts them once its socket listens; nothing else would order
+  them). The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
+  containers playing at once, and records the microphone into `.in` only while the source reads it (PcWayland's
+  README, "Audio"). PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
 - **The X11 bundle.** `/system_ext/pc-x11`, bind-mounted read-only at `/run/pc-x11` in every container: Xwayland
   (with glamor, DRI3 and GLX, and its own Mesa with every Gallium driver), xwayland-satellite, xkbcomp with the XKB data, dbus-daemon, pc-tray and pc-tray-x11,
-  each with its libraries and its own `ld.so` (`packages/apps/PcWayland/x11`), so they run on any distro and libc.
+  each with its libraries and its own `ld.so` (`packages/apps/PcWayland/x11`), so they run on any distro and libc,
+  and `xdg-open`, a shell script.
   `/run/pc-x11/bin` ends the default `PATH`, which is how the bundle's satellite finds its Xwayland.
+- **Links and files to Android.** The bundle's `xdg-open` hands a URL (http, https, mailto) or a file or folder of
+  the home to the compositor, which opens it in Android: the default browser, the app of the file's type, Files
+  for a folder (PcWayland's README, "Opening links and files"). It is last in `PATH`, so a distro with its own
+  `xdg-open` (xdg-utils) keeps it; the default `exec` environment sets `BROWSER=/run/pc-x11/bin/xdg-open`,
+  which xdg-utils (when no installed Linux app handles the link or file) and Python's `webbrowser` use. A sign-in
+  page an app opens (Electron's "Continue with Google") thus reaches the Android browser, and its redirect to
+  `127.0.0.1` comes back to the app over the shared network.
 - **System tray.** `pc-tray` is the session's StatusNotifierItem watcher and host: it hands each app's tray icon
   and menu to the compositor (`pc_tray_v1`; PcWayland's README, "System tray"). It waits up to a minute for the
   session bus and, as long as it takes, for the compositor. `pc-tray-x11` does the same for the X11 apps that only
   know the XEmbed tray; it looks for a running X server every 5 seconds and starts none.
+- **Notifications.** `pc-notifications` serves `org.freedesktop.Notifications` on the session bus and shows
+  each notification in Android through the compositor's bridge, `/run/pc-wayland/bridge` (PcWayland's
+  `BRIDGE.md` and README, "Linux notifications"), where each Linux app has its own channel. It waits up to a
+  minute for the session bus and, as long as it takes, for the compositor, keeping the notifications
+  meanwhile.
 - **Flatpak.** It installs nothing without a system bus, so every container gets one (the bundle's dbus-daemon
   under the name `pc-system-bus`, so the daemon tells it from the session's; services own names as their
   `system.d` files allow, and nothing is activated). A person's `flatpak install` goes to their own
@@ -141,9 +161,56 @@ Host trials (`--rootless`) map only container root, so they start no session.
   then `flatpak install flathub <app>`. System installs need root: `sudo flatpak ...` (the user has sudo
   without a password). The menu lists the apps of both installations (`var/lib/flatpak/exports` and
   `var/lib/flatpak-user/exports`) with their icons, following Flatpak's links inside the rootfs.
+- **Launcher entries.** `apps` reads the desktop files of the user's XDG data folders: `~/.local/share` (the home is
+  Android's storage, so it is read also while the container is stopped; Wine and hand-made entries live there),
+  `XDG_DATA_DIRS` (`/usr/local/share:/usr/share`, or what the container's `/etc/environment` sets), then Flatpak's
+  exports. The first file of an id wins, so a `Hidden=true` copy in the home hides a system entry. It honors
+  `TryExec`, `OnlyShowIn`/`NotShowIn` (no desktop name: entries only for GNOME, KDE and so on are left out) and
+  lists, with `"version":2`, `StartupWMClass`, `MimeType`, `Keywords`, `Path`, the actions and the Exec template
+  with its field codes (`containerd/src/desktop.c`, PROTOCOL.md "apps"); with `"all":true` also the `NoDisplay`
+  entries, which open files. The compositor turns them into launcher entries, jump lists, "Open with" and
+  "Uninstall" (PcWayland's README, "Launcher entries").
 - **No dbus-broker.** It takes its socket from systemd's user instance, which no container runs; started without
   it, it dies and leaves a socket nobody answers ("Connection refused"), worse for programs than no bus. Fedora,
   whose default bus it is, gets the bundle's `dbus-daemon`.
+
+### Android's settings
+
+The containers follow the Android user's language, time zone, dark mode, accent color and pointer size. The
+compositor (PcWayland's `SettingsSync`) sends them with `settings` (PROTOCOL.md) at login and whenever one
+changes (a configuration change, the time zone broadcast, the pointer scale setting); the daemon keeps them in
+`/data/linux/<user>/settings.json` and applies them to the running containers at once and to the others at their
+start (`src/settings.c`, `apply_settings` in `src/session.c`):
+
+- **Language.** `LANG=<ll_CC>.UTF-8` (`pt_BR.UTF-8`) for every later `exec` when the container has that locale:
+  musl takes any, glibc needs it as a langpack folder (`/usr/lib/locale/pt_BR.utf8`, Fedora's
+  `glibc-langpack-pt`) or in `/usr/lib/locale/locale-archive`. When glibc lacks it but has its sources
+  (Debian's `locales`, Arch's `glibc`), the session runs `localedef` once as root, and the next program gets it;
+  meanwhile, and on a distro without the sources (Fedora: `sudo dnf install glibc-langpack-pt`), programs get
+  `C.UTF-8`. Only `LANG` is set: every `LC_*` follows it. Programs already running keep their language.
+- **Time zone.** `/etc/localtime` follows Android's zone: a link to the distro's `/usr/share/zoneinfo/<zone>`
+  (programs read the zone's name from it) or, on a distro without tzdata, the zone's TZif data taken from Android's
+  tzdata (`/apex/com.android.tzdata/etc/tz/tzdata`). It is replaced by a rename, so glibc programs that run see the
+  new zone at their next `localtime()`; `TZ` is left unset on purpose, as glibc never looks at the file again
+  while `TZ` stays the same. Debian's `/etc/timezone` is rewritten when it exists.
+- **Dark mode and accent.** As the container's user, `gsettings set org.gnome.desktop.interface`: `color-scheme`
+  (`prefer-dark` or `default`), `accent-color` (the GNOME accent nearest to Android's `system_accent1_500`, by
+  hue; slate for a gray), and `gtk-theme` `Adwaita-dark`/`Adwaita` only when it is one of those two (a theme the
+  person chose stays). GTK 4, libadwaita and GTK 3 apps follow at once through dconf; without dconf GSettings keeps
+  nothing and this does nothing. Qt apps get `QT_QPA_PLATFORMTHEME=gtk3` (with the distro's Qt GTK 3 platform
+  theme, they follow GTK's theme; without it Qt ignores the variable). KDE's `kdeglobals` is not written.
+- **Pointer.** `XCURSOR_SIZE` (24 times Android's pointer scale) for later programs, and `cursor-size` in
+  GSettings for GTK. The cursor theme stays the distro's.
+- **Fonts.** Android's `/system/fonts` and `/product/fonts` are bound read-only at `/run/pc-fonts/system` and
+  `/run/pc-fonts/product`, and at every start, where fontconfig is installed, the daemon writes
+  `/etc/fonts/conf.d/99-pc-android-fonts.conf` with those two folders: CJK, emoji and every script render on any
+  distro, while the distro's own sans, serif and mono stay first. The first program after that scans them once
+  (fontconfig's cache in the home).
+- **Desktop.** `XDG_CURRENT_DESKTOP=CapivaOS`, and `XDG_DATA_DIRS` with the distro's folders first, then Flatpak's
+  exports and `/run/pc-x11/share`.
+
+The keyboard's repeat delay and rate are the compositor's (`wl_keyboard.repeat_info`, read from Android's
+Settings when it starts; PcWayland's README).
 
 ### User ids
 
@@ -339,6 +406,12 @@ menu and `TerminalClipboard` uses Android's `ClipboardManager`.
 
 The app runs as `android.uid.system` (platform signed, privileged) because pc-containerd only answers that uid.
 
+Terminal apps: a Linux app whose desktop entry says `Terminal=true` (htop, vim, mc) opens from the launcher in a new
+tab. The compositor starts `RunActivity`, an alias of `MainActivity` guarded by the signature permission
+`org.lineageos.pcterminal.permission.RUN`, with `ACTION_RUN` and the container, the argv and the folder
+(`MainActivity.runRequested`); the same extras through `MainActivity` itself are ignored, since it is exported for
+the launcher. The tab runs the command with a pty (`exec` with `argv` and `cwd`) and closes when it ends.
+
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
@@ -451,8 +524,14 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
 - **`/dev/snd`** is shared, but its nodes are `0660 system:audio`: the container's uids cannot open them, and
   Android's audio server holds the cards. Sound goes through PipeWire and the compositor's pipe (see Session).
 - **The session** is checked only at `start` and `exec`: a piece that stops is started again at the next one.
-  PipeWire started before the compositor made `/run/pc-wayland/audio-out` has no `android` sink until it is
-  started again (stop the container, or end `pipewire` and run something).
+- **Android's settings** reach running programs only where they look again: GTK and libadwaita (through dconf) and
+  glibc's time zone do; `LANG`, `XCURSOR_SIZE` and Qt's theme are read at a program's start.
+- **Sound from Steam games** (reported once: a game installed through Steam played nothing) is not reproduced yet.
+  To check on the device, in the container: `pactl info` (default sink `android`), `PULSE_LOG=4 <game>` or the
+  game's log; for 32-bit games, the distro's 32-bit `libpulse` and ALSA plugin (Debian: `libpulse0:i386`,
+  `libasound2-plugins:i386`; Arch: `lib32-libpulse`, `lib32-pipewire`; Fedora: `pipewire-alsa.i686`,
+  `pulseaudio-libs.i686`): without them a 32-bit game falls back to ALSA's hardware devices, which the container
+  cannot open (`/dev/snd`, above). Steam's runtime (pressure-vessel) shares `PULSE_SERVER`'s socket with the game.
 - **Container uids of 10000 and up** count, for netd's eBPF, as the app id of the same number (rare: distros
   use them for little more than `nobody` 65534).
 - **xattrs and file capabilities** in images are not restored (e.g. `ping`'s `cap_net_raw`); device nodes in
@@ -492,3 +571,8 @@ This app is part of LineageOS for PCs and builds on:
   [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite): the session the daemon starts inside a
   container runs the distribution's own copies of them. The PipeWire fragment uses only the documented options of
   `libpipewire-module-pipe-tunnel` and `context.exec`; no code or configuration was taken from these projects.
+- [glibc](https://www.gnu.org/software/libc/) ([sourceware](https://sourceware.org/git/?p=glibc.git)): the layout of
+  `locale-archive`'s header (`locale/locarchive.h`), read to see which locales a container has, and `localedef`, run
+  from the distribution. [fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) reads the `conf.d` file
+  the daemon writes. [libadwaita](https://gitlab.gnome.org/GNOME/libadwaita): the names and colors of GNOME's accent
+  colors, matched by hue. Android's tzdata format comes from bionic (`libc/tzcode/bionic.cpp`). No code was taken.

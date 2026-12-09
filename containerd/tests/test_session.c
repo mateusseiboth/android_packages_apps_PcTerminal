@@ -49,7 +49,7 @@ static const char *const BUNDLE_PROGRAMS[] = { "dbus-daemon", "xwayland-satellit
 static int start(void)
 {
 	int root = open(rootfs, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	struct session_target t = { &fake_env, &fake_ops, root, cgroup_dir, INIT_PID, ID_BASE, ENVP, "/home/mateus" };
+	struct session_target t = { &fake_env, &fake_ops, root, cgroup_dir, INIT_PID, ID_BASE, ENVP, "/home/mateus", "debian", NULL };
 	int started = start_session(&t);
 	close(root);
 	return started;
@@ -101,7 +101,10 @@ static void writes_the_android_sink_for_pipewire(void)
 	const char *conf = read_rootfs_file("etc/pipewire/pipewire.conf.d/pc-android.conf");
 	CHECK(strstr(conf, "name = libpipewire-module-pipe-tunnel\n") != NULL);
 	CHECK(strstr(conf, "tunnel.mode = sink\n") != NULL);
-	CHECK(strstr(conf, "pipe.filename = \"/run/pc-wayland/audio-out\"\n") != NULL);
+	CHECK(strstr(conf, "pipe.filename = \"/run/pc-wayland/audio/debian.out\"\n") != NULL); /* its own pipes */
+	CHECK(strstr(conf, "pipe.filename = \"/run/pc-wayland/audio/debian.in\"\n") != NULL);
+	CHECK(strstr(conf, "tunnel.mode = source\n") != NULL); /* the microphone */
+	CHECK(strstr(conf, "node.name = android-mic\n") != NULL);
 	CHECK(strstr(conf, "audio.format = S16LE\n") != NULL);
 	CHECK(strstr(conf, "audio.rate = 48000\n") != NULL);
 	CHECK(strstr(conf, "audio.channels = 2\n") != NULL);

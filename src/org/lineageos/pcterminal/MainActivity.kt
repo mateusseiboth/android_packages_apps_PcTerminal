@@ -1,5 +1,6 @@
 package org.lineageos.pcterminal
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowInsetsController
@@ -18,6 +19,21 @@ class MainActivity : ComponentActivity() {
                 TerminalApp(viewModel)
             }
         }
+        if (savedInstanceState == null) runRequested(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        runRequested(intent)
+    }
+
+    // Only through RunActivity, which only the system's apps may start: MainActivity itself is exported for
+    // the launcher, and a command from any app must not run in a container.
+    private fun runRequested(intent: Intent) {
+        if (intent.component?.className != RUN_ACTIVITY || intent.action != ACTION_RUN) return
+        val container = intent.getStringExtra(EXTRA_CONTAINER) ?: return
+        val argv = intent.getStringArrayExtra(EXTRA_ARGV)?.toList() ?: return
+        ViewModelProvider(this)[TerminalViewModel::class.java].runCommand(container, argv, intent.getStringExtra(EXTRA_CWD))
     }
 
     // These activities declare uiMode in configChanges, so a theme switch does not recreate them and the
@@ -30,5 +46,14 @@ class MainActivity : ComponentActivity() {
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (isNight) 0 else light, light)
+    }
+
+    companion object {
+        /** Runs a Linux app made for a terminal in a new tab (PcWayland's launcher entries, README "Terminal apps"). */
+        const val ACTION_RUN = "org.lineageos.pcterminal.action.RUN"
+        const val EXTRA_CONTAINER = "org.lineageos.pcterminal.extra.CONTAINER"
+        const val EXTRA_ARGV = "org.lineageos.pcterminal.extra.ARGV"
+        const val EXTRA_CWD = "org.lineageos.pcterminal.extra.CWD"
+        private const val RUN_ACTIVITY = "org.lineageos.pcterminal.RunActivity"
     }
 }

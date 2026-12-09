@@ -7,6 +7,8 @@
 
 #include "ids.h"
 
+#define DEFAULT_CURSOR_SIZE 24
+
 /* MediaProvider's package, AOSP's or the Google build of the module. */
 static const char *const MEDIA_PACKAGES[] = { "com.android.providers.media.module", "com.google.android.providers.media.module" };
 
@@ -65,13 +67,14 @@ static int set_var(struct env_builder *b, const char *key, const char *value)
 
 int build_exec_env(struct exec_env *e, const struct env_input *in, const char *const *keys, const char *const *values, int count)
 {
-	char runtime_dir[32], bus[64], pulse[64];
+	char runtime_dir[32], bus[64], pulse[64], cursor_size[16];
 	struct env_builder b = { e, 0 };
 	e->count = 0;
 	e->vars[0] = NULL;
 	snprintf(runtime_dir, sizeof runtime_dir, "/run/user/%u", in->uid);
 	snprintf(bus, sizeof bus, "unix:path=%s/bus", runtime_dir);
 	snprintf(pulse, sizeof pulse, "unix:%s/pulse/native", runtime_dir);
+	snprintf(cursor_size, sizeof cursor_size, "%d", in->cursor_size > 0 ? in->cursor_size : DEFAULT_CURSOR_SIZE);
 	const char *const DEFAULTS[][2] = {
 		/* The X11 bundle last: a distro's own programs always come first. */
 		{ "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin" },
@@ -79,7 +82,7 @@ int build_exec_env(struct exec_env *e, const struct env_input *in, const char *c
 		{ "USER", in->user },
 		{ "LOGNAME", in->user },
 		{ "SHELL", in->shell },
-		{ "LANG", "C.UTF-8" },
+		{ "LANG", in->lang && *in->lang ? in->lang : "C.UTF-8" },
 		{ "XDG_RUNTIME_DIR", runtime_dir },
 		{ "WAYLAND_DISPLAY", "/run/pc-wayland/wayland-0" },
 		/* Without it Qt 6 tries X11 first. */
@@ -92,6 +95,15 @@ int build_exec_env(struct exec_env *e, const struct env_input *in, const char *c
 		{ "container", "pc-containerd" },
 		/* flatpak --user installs in the container, where the menu finds its apps (container_files.c). */
 		{ "FLATPAK_USER_DIR", "/var/lib/flatpak-user" },
+		/* Links and files go to Android when no Linux app takes them: the distro's xdg-open (xdg-utils)
+		 * and Python's webbrowser fall back to $BROWSER, the bundle's xdg-open (PcWayland/x11). */
+		{ "BROWSER", "/run/pc-x11/bin/xdg-open" },
+		/* Android's settings (README, "Android's settings"): the desktop's name, the bundle's and Flatpak's data
+		 * after the distro's, X11 cursors as large as Android's pointer, Qt following GTK's dark mode. */
+		{ "XDG_CURRENT_DESKTOP", "CapivaOS" },
+		{ "XDG_DATA_DIRS", "/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:/var/lib/flatpak/exports/share:/run/pc-x11/share" },
+		{ "XCURSOR_SIZE", cursor_size },
+		{ "QT_QPA_PLATFORMTHEME", "gtk3" },
 	};
 	int failed = 0;
 	for (size_t i = 0; i < sizeof DEFAULTS / sizeof *DEFAULTS; i++)

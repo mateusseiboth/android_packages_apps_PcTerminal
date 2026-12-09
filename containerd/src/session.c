@@ -5,14 +5,17 @@
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "audio.h"
 #include "cgroup.h"
 #include "ids.h"
 #include "inroot.h"
+#include "settings.h"
 
 #define NEEDS_MAX 3
 #define RUNS_AS_MAX 4
@@ -21,6 +24,7 @@
 #define PROGRAMS_TEXT_MAX (1 << 16)
 #define AUDIO_CONF_DIR "etc/pipewire/pipewire.conf.d"
 #define AUDIO_CONF AUDIO_CONF_DIR "/pc-android.conf"
+#define SCRIPT_MAX 2048
 /* Where the X11 bundle is mounted in every container (mounts.c). */
 #define BUNDLE_ROOT "/run/pc-x11"
 
@@ -51,8 +55,9 @@ static int find_program(int root, const char *name, char *out, size_t cap)
 struct command {
 	char *argv[ARGS_MAX + 1];
 	int count;
-	char text[1024];
+	char text[SCRIPT_MAX + 1024];
 	size_t used;
+	const struct session_target *t; /* for builders that need the container's settings */
 };
 
 static void add_arg(struct command *c, const char *format, ...)
@@ -117,6 +122,25 @@ static int has_flatpak_repo(const struct session_target *t)
 	return fd >= 0;
 }
 
+/* The Android user's language, when the distro's glibc has its sources but not the locale (Debian and Arch
+ * make only what /etc/locale.gen asks for). Until it is made, programs get C.UTF-8 (settings.c). */
+static void build_locale(struct command *c, program_paths paths)
+{
+	const char *locale = c->t->settings->locale;
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-i");
+	add_arg(c, "%s", locale);
+	add_arg(c, "-f");
+	add_arg(c, "UTF-8");
+	add_arg(c, "%s.UTF-8", locale);
+}
+
+static int has_wanted_locale(const struct session_target *t)
+{
+	const char *locale = t->settings ? t->settings->locale : "";
+	return !*locale || has_locale(t->root_fd, locale) || !has_locale_source(t->root_fd, locale);
+}
+
 static void build_satellite(struct command *c, program_paths paths)
 {
 	add_arg(c, "%s", paths[0]);
@@ -129,19 +153,27 @@ static void build_tray(struct command *c, program_paths paths) { add_arg(c, "%s"
 
 static void build_pipewire(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
+/* ---- notifications (PcWayland's x11/pc-notifications) ---------------------------------------- */
+
+/* The session bus's org.freedesktop.Notifications, shown in Android through the compositor's bridge
+ * (/run/pc-wayland/bridge); it waits for the bus, and for the compositor. */
+static void build_notifications(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+
 /* ---- PipeWire's Android sink ---------------------------------------------------------------- */
 
 /* Started by PipeWire itself once its socket listens: no systemd orders them here. */
 static const char *const AUDIO_HELPERS[] = { "wireplumber", "pipewire-pulse" };
 
-static const char AUDIO_SINK[] =
+/* The container's own pipes (audio.h): the compositor plays each container on an AudioTrack of its own, so
+ * Android mixes them, and records the microphone only while the source reads (a Linux app captures). */
+static const char AUDIO_MODULES[] =
 	"# pc-containerd writes this file before it starts PipeWire (README, \"Session\").\n"
-	"# The default sink is the compositor's pipe: it plays what is written there through Android.\n"
+	"# The default sink and source are the compositor's pipes: Android plays and records them.\n"
 	"context.modules = [\n"
 	"    {   name = libpipewire-module-pipe-tunnel\n"
 	"        args = {\n"
 	"            tunnel.mode = sink\n"
-	"            pipe.filename = \"/run/pc-wayland/audio-out\"\n"
+	"            pipe.filename = \"%s/%s" AUDIO_OUT_SUFFIX "\"\n"
 	"            audio.format = S16LE\n"
 	"            audio.rate = 48000\n"
 	"            audio.channels = 2\n"
@@ -154,12 +186,28 @@ static const char AUDIO_SINK[] =
 	"        }\n"
 	"        flags = [ nofail ]\n"
 	"    }\n"
+	"    {   name = libpipewire-module-pipe-tunnel\n"
+	"        args = {\n"
+	"            tunnel.mode = source\n"
+	"            pipe.filename = \"%s/%s" AUDIO_IN_SUFFIX "\"\n"
+	"            audio.format = S16LE\n"
+	"            audio.rate = 48000\n"
+	"            audio.channels = 1\n"
+	"            audio.position = [ MONO ]\n"
+	"            node.name = android-mic\n"
+	"            stream.props = {\n"
+	"                node.description = \"Android microphone\"\n"
+	"                priority.session = 3000\n"
+	"            }\n"
+	"        }\n"
+	"        flags = [ nofail ]\n"
+	"    }\n"
 	"]\n";
 
-static void build_audio_conf(int root, char *out, size_t cap)
+static void build_audio_conf(int root, const char *name, char *out, size_t cap)
 {
 	char path[PROGRAM_PATH_MAX];
-	size_t used = (size_t)snprintf(out, cap, "%s", AUDIO_SINK);
+	size_t used = (size_t)snprintf(out, cap, AUDIO_MODULES, AUDIO_DIR_IN_CONTAINER, name, AUDIO_DIR_IN_CONTAINER, name);
 	const char *open = "context.exec = [\n";
 	for (size_t i = 0; i < sizeof AUDIO_HELPERS / sizeof *AUDIO_HELPERS && used < cap; i++) {
 		if (find_program(root, AUDIO_HELPERS[i], path, sizeof path))
@@ -183,7 +231,7 @@ static int give_dir_to_container(void *ctx, int dirfd, const char *name)
 static int write_audio_conf(const struct session_target *t)
 {
 	char text[4096];
-	build_audio_conf(t->root_fd, text, sizeof text);
+	build_audio_conf(t->root_fd, t->name ? t->name : "", text, sizeof text);
 	if (make_dirs_in_root(t->root_fd, AUDIO_CONF_DIR, 0755, give_dir_to_container, (void *)t))
 		return -1;
 	int fd = open_in_root(t->root_fd, AUDIO_CONF, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
@@ -216,6 +264,7 @@ struct piece {
  * DRI3 and GLX with its own Mesa, the same on every distro, and a distro's is only the fallback. No dbus-broker: it needs
  * systemd's user instance, which no container runs, and left alone it keeps a socket nobody answers. */
 static const struct piece PIECES[] = {
+	{ "locale", { "localedef" }, { { { "localedef" }, build_locale, 0 } }, NULL, 1, has_wanted_locale },
 	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, NULL },
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
 	{ "bus",
@@ -223,6 +272,7 @@ static const struct piece PIECES[] = {
 	  { { { "dbus-daemon" }, build_dbus_daemon, 0 }, { { "dbus-daemon" }, build_bundle_dbus_daemon, 1 } },
 	  NULL, 0, NULL },
 	{ "tray", { "pc-tray" }, { { { "pc-tray" }, build_tray, 1 } }, NULL, 0, NULL },
+	{ "notifications", { "pc-notifications" }, { { { "pc-notifications" }, build_notifications, 1 } }, NULL, 0, NULL },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
 	{ "x11",
 	  { "xwayland-satellite" },
@@ -278,25 +328,30 @@ static int find_launcher_programs(const struct session_target *t, const struct l
 	return 0;
 }
 
-static int run_command(const struct session_target *t, const struct piece *p, struct command *c)
+static int run_as(const struct session_target *t, const char *name, int is_root, struct command *c)
 {
 	char error[256] = "";
 	int pty = -1, pid = 0;
-	unsigned id = p->is_root ? 0 : CONTAINER_USER_ID;
-	struct exec_spec spec = { t->init_pid, t->cgroup_dir, c->argv, t->envp, p->is_root ? "/" : t->home, id, id,
+	unsigned id = is_root ? 0 : CONTAINER_USER_ID;
+	struct exec_spec spec = { t->init_pid, t->cgroup_dir, c->argv, t->envp, is_root ? "/" : t->home, id, id,
 				  0, 0, 0, t->id_base, t->env->is_rootless };
 	if (t->ops->exec_in(t->env, &spec, &pty, &pid, error, sizeof error)) {
-		fprintf(stderr, "pc-containerd: session %s: %s\n", p->name, error);
+		fprintf(stderr, "pc-containerd: session %s: %s\n", name, error);
 		return 0;
 	}
 	return 1;
+}
+
+static int run_command(const struct session_target *t, const struct piece *p, struct command *c)
+{
+	return run_as(t, p->name, p->is_root, c);
 }
 
 static int start_piece(const struct session_target *t, const struct piece *p)
 {
 	program_paths paths;
 	for (size_t i = 0; i < sizeof p->launchers / sizeof *p->launchers; i++) {
-		struct command c = { .count = 0 };
+		struct command c = { .count = 0, .t = t };
 		if (find_launcher_programs(t, &p->launchers[i], paths))
 			continue;
 		if (p->prepare && p->prepare(t)) {
@@ -321,4 +376,99 @@ int start_session(const struct session_target *t)
 				   start_piece(t, &PIECES[i]);
 	flock(t->root_fd, LOCK_UN);
 	return started;
+}
+
+/* ---- Android's settings -------------------------------------------------------------------- */
+
+#define ZONE_TEMP ".localtime.pc-containerd"
+#define ZONE_NAME_TEMP ".timezone.pc-containerd"
+
+static int is_regular_in_root(int root, const char *rel)
+{
+	struct stat st;
+	int fd = open_in_root(root, rel, O_PATH, 0);
+	int found = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode);
+	if (fd >= 0)
+		close(fd);
+	return found;
+}
+
+static int write_temp_at(int dir, const char *name, const char *data, size_t len)
+{
+	unlinkat(dir, name, 0);
+	int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return -1;
+	int failed = write(fd, data, len) != (ssize_t)len || fchmod(fd, 0644);
+	close(fd);
+	return failed ? -1 : 0;
+}
+
+/* /etc/localtime names the distro's zoneinfo file when it has one (programs read the zone's name from the link),
+ * else holds the zone's TZif data from Android's tzdata, so a distro without tzdata gets it too. Replaced with a
+ * rename: glibc programs that run see the new file at their next localtime() (TZ stays unset for that). */
+static void write_localtime(const struct session_target *t, int dir, const char *zone)
+{
+	char rel[128], link[136];
+	size_t len = 0;
+	snprintf(rel, sizeof rel, "usr/share/zoneinfo/%s", zone);
+	snprintf(link, sizeof link, "../%s", rel);
+	int has_zoneinfo = is_regular_in_root(t->root_fd, rel);
+	char *data = has_zoneinfo ? NULL : read_zone_data(t->env->tzdata, zone, &len);
+	unlinkat(dir, ZONE_TEMP, 0);
+	int failed = has_zoneinfo ? symlinkat(link, dir, ZONE_TEMP) : !data || write_temp_at(dir, ZONE_TEMP, data, len);
+	free(data);
+	if (failed)
+		return;
+	t->ops->chown_at(NULL, dir, ZONE_TEMP, t->id_base, t->id_base);
+	renameat(dir, ZONE_TEMP, dir, "localtime");
+}
+
+/* Debian's name of the zone, kept when the distro has the file. */
+static void write_zone_name(const struct session_target *t, int dir, const char *zone)
+{
+	char text[80];
+	struct stat st;
+	if (fstatat(dir, "timezone", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
+		return;
+	snprintf(text, sizeof text, "%s\n", zone);
+	if (write_temp_at(dir, ZONE_NAME_TEMP, text, strlen(text)))
+		return;
+	t->ops->chown_at(NULL, dir, ZONE_NAME_TEMP, t->id_base, t->id_base);
+	renameat(dir, ZONE_NAME_TEMP, dir, "timezone");
+}
+
+static void write_time_zone(const struct session_target *t)
+{
+	char base[64];
+	const char *zone = t->settings->time_zone;
+	int dir = *zone ? open_parent_in_root(t->root_fd, "etc/localtime", base, sizeof base, give_dir_to_container, (void *)t) : -1;
+	if (dir < 0)
+		return;
+	write_localtime(t, dir, zone);
+	write_zone_name(t, dir, zone);
+	close(dir);
+}
+
+/* GSettings, through the session bus: the script waits for it, as the container may have just started. */
+static void write_appearance(const struct session_target *t)
+{
+	static char script[SCRIPT_MAX];
+	char gsettings[PROGRAM_PATH_MAX];
+	struct command c = { .count = 0, .t = t };
+	if (find_program(t->root_fd, "gsettings", gsettings, sizeof gsettings) ||
+	    !build_appearance_script(t->settings, CONTAINER_USER_ID, script, sizeof script))
+		return;
+	add_arg(&c, "/bin/sh");
+	add_arg(&c, "-c");
+	add_arg(&c, "%s", script);
+	run_as(t, "appearance", 0, &c);
+}
+
+void apply_settings(const struct session_target *t)
+{
+	if (!t->settings || t->env->is_rootless)
+		return;
+	write_time_zone(t);
+	write_appearance(t);
 }

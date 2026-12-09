@@ -4,7 +4,7 @@
  */
 #pragma once
 
-#define MOUNT_STEPS_MAX 32
+#define MOUNT_STEPS_MAX 32 /* build_mount_plan makes 28 at most */
 
 enum mount_kind {
 	MOUNT_PROC,    /* a proc of the container's pid namespace */
@@ -37,7 +37,12 @@ struct plan_input {
 	const char *user;
 	const char *x11_bundle;   /* /system_ext/pc-x11, or NULL */
 	int has_external;         /* a /media for Android's external volumes (sync_media attaches them) */
+	const char *system_fonts; /* /system/fonts, or NULL */
+	const char *product_fonts;
 };
+
+/* Where Android's fonts are in every container (container_files.c adds them to fontconfig). */
+#define FONTS_ROOT "/run/pc-fonts"
 
 /* The number of steps, or -1 when they do not fit in max. */
 int build_mount_plan(const struct plan_input *in, struct mount_step *steps, int max);

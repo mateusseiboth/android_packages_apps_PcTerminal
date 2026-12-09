@@ -21,6 +21,9 @@ struct sys_env {
 	const char *x11_bundle;    /* /system_ext/pc-x11: X11 and dbus for distros without them */
 	const char *external_root; /* /mnt/media_rw: where vold mounts USB sticks and SD cards; NULL: no external storage */
 	const char *sys;           /* /sys: the USB devices and block disks that can be shared; NULL: none */
+	const char *tzdata;        /* Android's time zones (bionic's tzdata); NULL: none */
+	const char *system_fonts;  /* /system/fonts, bound read-only in every container; NULL: none */
+	const char *product_fonts; /* /product/fonts */
 };
 
 struct start_spec {

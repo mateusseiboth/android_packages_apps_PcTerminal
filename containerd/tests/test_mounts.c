@@ -16,9 +16,14 @@ static int find_step(const char *target)
 
 static void builds_the_plan_for_one_user(void)
 {
-	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", "/system_ext/pc-x11", 0 };
+	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", "/system_ext/pc-x11", 1,
+				 "/system/fonts", "/product/fonts" };
 	count = build_mount_plan(&in, steps, MOUNT_STEPS_MAX);
 	CHECK(count > 10);
+	int fonts = find_step("/run/pc-fonts/system"); /* Android's fonts, after /run */
+	CHECK(fonts > find_step("/run") && steps[fonts].kind == MOUNT_BIND && steps[fonts].is_optional &&
+	      !strcmp(steps[fonts].source, "/system/fonts"));
+	CHECK(find_step("/run/pc-fonts/product") > fonts);
 	int home = find_step("/home/mateus");
 	CHECK(home >= 0 && steps[home].kind == MOUNT_STORAGE && !strcmp(steps[home].source, "/data/media/10"));
 	int wayland = find_step("/run/pc-wayland");
@@ -48,14 +53,14 @@ static void builds_the_plan_for_one_user(void)
 
 static void no_bundle_no_mount(void)
 {
-	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", NULL, 0 };
+	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 10, "mateus", NULL, 0, NULL, NULL };
 	count = build_mount_plan(&in, steps, MOUNT_STEPS_MAX);
 	CHECK(count > 0 && find_step("/run/pc-x11") < 0);
 }
 
 static void a_small_table_is_never_overrun(void)
 {
-	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 0, "user", NULL, 0 };
+	struct plan_input in = { "/dev", "/data/media", "/data/misc/pc-wayland", 0, "user", NULL, 0, NULL, NULL };
 	CHECK(build_mount_plan(&in, steps, 3) == -1);
 }
 

@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include "settings.h"
 #include "sysops.h"
 
 struct session_target {
@@ -19,7 +20,13 @@ struct session_target {
 	unsigned id_base;       /* host id of container id 0: owner of the files written */
 	char *const *envp;      /* the user's exec environment (runtime.h) */
 	const char *home;
+	const char *name;       /* the container's name: its sound pipes (audio.h) */
+	const struct pc_settings *settings; /* Android's (settings.h), or NULL */
 };
 
 /* The number of pieces started. Missing programs and failed starts are skipped, never an error. */
 int start_session(const struct session_target *t);
+/* Android's time zone in /etc/localtime, and dark mode, the accent and the pointer size in GSettings (as the
+ * container's user): at a container's start and when the settings change. The language goes in LANG and the
+ * locale piece above. */
+void apply_settings(const struct session_target *t);

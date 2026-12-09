@@ -15,30 +15,42 @@ static void finds_who_owns_the_storage(void)
 static void builds_the_environment_with_overrides(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0 };
 	const char *keys[] = { "LANG", "GDK_BACKEND" }, *values[] = { "pt_BR.UTF-8", "wayland" };
 	CHECK(!build_exec_env(&e, &in, keys, values, 2));
-	CHECK(e.count == 17);
+	CHECK(e.count == 22);
 	/* The X11 bundle last: a distro's own programs always come first. */
 	CHECK_STR(e.vars[0], "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin");
 	CHECK_STR(e.vars[1], "HOME=/home/mateus");
 	CHECK_STR(e.vars[5], "LANG=pt_BR.UTF-8");
 	CHECK_STR(e.vars[6], "XDG_RUNTIME_DIR=/run/user/1000");
 	CHECK_STR(e.vars[14], "FLATPAK_USER_DIR=/var/lib/flatpak-user");
-	CHECK_STR(e.vars[15], "TERM=xterm-256color");
-	CHECK_STR(e.vars[16], "GDK_BACKEND=wayland");
-	CHECK(e.vars[17] == NULL);
+	CHECK_STR(e.vars[15], "BROWSER=/run/pc-x11/bin/xdg-open");
+	CHECK_STR(e.vars[16], "XDG_CURRENT_DESKTOP=CapivaOS");
+	CHECK_STR(e.vars[17], "XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:"
+			      "/var/lib/flatpak/exports/share:/run/pc-x11/share");
+	CHECK_STR(e.vars[18], "XCURSOR_SIZE=24");
+	CHECK_STR(e.vars[19], "QT_QPA_PLATFORMTHEME=gtk3");
+	CHECK_STR(e.vars[20], "TERM=xterm-256color");
+	CHECK_STR(e.vars[21], "GDK_BACKEND=wayland");
+	CHECK(e.vars[22] == NULL);
 	const char *bad[] = { "A=B" }, *v[] = { "x" };
 	CHECK(build_exec_env(&e, &in, bad, v, 1)); /* '=' in a name */
 	in.use_pty = 0;
-	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0) && e.count == 15);
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0) && e.count == 20);
+	CHECK_STR(e.vars[5], "LANG=C.UTF-8");
+	in.lang = "pt_BR.UTF-8"; /* Android's language, when the container has it */
+	in.cursor_size = 48;
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK_STR(e.vars[5], "LANG=pt_BR.UTF-8");
+	CHECK_STR(e.vars[18], "XCURSOR_SIZE=48");
 }
 
 /* Qt and GTK pick Wayland, X11 programs find xwayland-satellite, and the session's bus and sound. */
 static void points_programs_at_the_session(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0 };
 	const char *keys[] = { "DISPLAY", "QT_QPA_PLATFORM" }, *values[] = { ":1", "xcb" };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK_STR(e.vars[7], "WAYLAND_DISPLAY=/run/pc-wayland/wayland-0");
@@ -53,7 +65,7 @@ static void points_programs_at_the_session(void)
 	CHECK_STR(e.vars[9], "QT_QPA_PLATFORM=xcb"); /* the request's values win */
 	CHECK_STR(e.vars[10], "DISPLAY=:1");
 	CHECK_STR(e.vars[11], "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus");
-	CHECK(e.count == 15);
+	CHECK(e.count == 20);
 }
 
 int main(void)

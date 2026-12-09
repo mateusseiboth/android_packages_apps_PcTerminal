@@ -104,6 +104,13 @@ int build_mount_plan(const struct plan_input *in, struct mount_step *steps, int 
 	struct mount_step *home = add(&p, MOUNT_STORAGE, source, target);
 	if (home)
 		home->is_optional = 1;
+	/* Android's fonts for CJK, emoji and every script, whatever the distro has: read-only, as their partitions. */
+	const char *const fonts[][2] = { { in->system_fonts, FONTS_ROOT "/system" }, { in->product_fonts, FONTS_ROOT "/product" } };
+	for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) {
+		struct mount_step *s = fonts[i][0] ? add(&p, MOUNT_BIND, fonts[i][0], fonts[i][1]) : NULL;
+		if (s)
+			s->is_optional = 1;
+	}
 	/* Empty until sync_media attaches the volumes; optional, as a rootfs may keep a link at /media. */
 	struct mount_step *media = in->has_external ? add(&p, MOUNT_TMPFS, "tmpfs", "/media") : NULL;
 	if (media) {

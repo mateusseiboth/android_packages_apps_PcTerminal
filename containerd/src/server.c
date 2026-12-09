@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "accounts.h"
+#include "audio.h"
 #include "cgroup.h"
 #include "desktop.h"
 #include "devices.h"
@@ -24,6 +25,7 @@
 #include "nodes.h"
 #include "runtime.h"
 #include "session.h"
+#include "settings.h"
 #include "store.h"
 #include "tar.h"
 #include "util.h"
@@ -221,11 +223,16 @@ static const char *start_container(struct request *q, const struct container *c,
 	char cgroup_dir[PATH_MAX], rootfs[PATH_MAX];
 	struct mount_step plan[MOUNT_STEPS_MAX];
 	const struct sys_env *env = q->s->env;
-	struct plan_input in = { env->dev, env->media_root, env->wayland_root, q->user, c->user, env->x11_bundle, env->external_root != NULL };
+	struct plan_input in = { env->dev, env->media_root, env->wayland_root, q->user, c->user, env->x11_bundle, env->external_root != NULL,
+				 env->system_fonts, env->product_fonts };
 	int count = build_mount_plan(&in, plan, MOUNT_STEPS_MAX), pid = 0;
 	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
 	build_container_path(&q->st, q->user, c->name, "rootfs", rootfs, sizeof rootfs);
 	prepare_cgroup(q, cgroup_dir);
+	/* Before the session: PipeWire's modules need the pipes at their first load. The user's folder is there
+	 * since the client (a system app) connected; prepare_wayland_dir then puts it right. */
+	if (make_audio_fifos(q->s->ops, env->wayland_root, q->user, c->name, q->user * AID_USER_OFFSET + AID_SYSTEM))
+		fprintf(stderr, "pc-containerd: %s: no sound pipes\n", c->name);
 	prepare_wayland_dir(q->s, q->user);
 	open_container_dirs(&q->st, q->user, c->name); /* containers made before the folders were 0711 */
 	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv };
@@ -292,7 +299,7 @@ static void stop_container(struct request *q, const struct container *c)
 
 /* ---- handlers --------------------------------------------------------------------------- */
 
-static void start_user_session(struct request *q, const struct container *c);
+static void start_user_session(struct request *q, const struct container *c, int applies_settings);
 
 static const char *handle_version(struct request *q)
 {
@@ -451,13 +458,14 @@ static const char *handle_start(struct request *q)
 	char text[512];
 	const char *resolv = NULL;
 	const char *error = find_named(q, "name", &c);
-	if (!error && find_running_init(q, c.name) < 0) {
+	int is_new = !error && find_running_init(q, c.name) < 0;
+	if (is_new) {
 		error = build_resolv(q, text, sizeof text, &resolv);
 		error = error ? error : start_container(q, &c, resolv);
 	}
 	if (error)
 		return error;
-	start_user_session(q, &c);
+	start_user_session(q, &c, is_new);
 	send_state(q, "running");
 	return NULL;
 }
@@ -482,6 +490,7 @@ static const char *handle_delete(struct request *q)
 	stop_container(q, &c);
 	if (remove_container(&q->st, q->user, c.name))
 		return "io";
+	remove_audio_fifos(q->s->env->wayland_root, q->user, c.name);
 	send_ok(q);
 	return NULL;
 }
@@ -499,6 +508,7 @@ static const char *handle_rename(struct request *q)
 		return "running";
 	if (rename_container(&q->st, q->user, c.name, new_name))
 		return errno == EEXIST || errno == ENOTEMPTY ? "exists" : "io";
+	remove_audio_fifos(q->s->env->wayland_root, q->user, c.name); /* the next start makes the new name's */
 	if (find_container(&q->st, q->user, new_name, &renamed))
 		return "io";
 	send_container(q, &renamed);
@@ -513,6 +523,8 @@ struct exec_request {
 	const char *account;
 	unsigned uid;
 	int use_pty, rows, cols;
+	struct pc_settings settings;
+	char lang[48];
 	struct exec_env env;
 };
 
@@ -600,8 +612,26 @@ static const char *read_env(struct request *q, struct exec_request *x)
 		keys[n] = m->key;
 		values[n++] = m->str;
 	}
-	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty };
+	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty, x->lang, x->settings.cursor_size };
 	return build_exec_env(&x->env, &in, keys, values, n) ? fail(q, "bad_request", "env has a name that is not valid") : NULL;
+}
+
+/* <data_root>/<user>/settings.json: Android's settings, sent by the compositor (handle_settings). */
+static void build_settings_path(const struct request *q, char *out, size_t cap)
+{
+	snprintf(out, cap, "%s/%u/" SETTINGS_FILE, q->s->env->data_root, q->user);
+}
+
+/* Android's settings and the LANG they give in this container (settings.h). */
+static void read_exec_settings(struct request *q, const struct container *c, struct exec_request *x)
+{
+	char path[PATH_MAX];
+	build_settings_path(q, path, sizeof path);
+	read_settings(path, &x->settings);
+	int root = open_rootfs(q, c);
+	build_lang(root, &x->settings, x->lang, sizeof x->lang);
+	if (root >= 0)
+		close(root);
 }
 
 static const char *read_exec(struct request *q, const struct container *c, struct exec_request *x)
@@ -614,14 +644,16 @@ static const char *read_exec(struct request *q, const struct container *c, struc
 	if (read_terminal_size(q, &x->rows, &x->cols))
 		return fail(q, "bad_request", "rows and cols go from 1 to 1000");
 	read_shell(q, c, x);
+	read_exec_settings(q, c, x);
 	snprintf(x->cwd, sizeof x->cwd, "%s", cwd && cwd[0] == '/' ? cwd : x->home);
 	error = read_argv(q, x);
 	return error ? error : read_env(q, x);
 }
 
 /* The bus, sound and X11 of the container's user (session.h); what runs already is left alone. Host trials
- * map only container root, so the user's programs cannot run there. */
-static void start_user_session(struct request *q, const struct container *c)
+ * map only container root, so the user's programs cannot run there. With applies_settings (a container that
+ * just started, or new settings) Android's time zone and appearance are written too. */
+static void start_user_session(struct request *q, const struct container *c, int applies_settings)
 {
 	static struct exec_request x;
 	char cgroup_dir[PATH_MAX];
@@ -629,12 +661,17 @@ static void start_user_session(struct request *q, const struct container *c)
 		return;
 	set_account(&x, c, 0);
 	read_shell(q, c, &x);
-	struct env_input in = { x.account, x.uid, x.home, x.shell, 0 };
+	read_exec_settings(q, c, &x);
+	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size };
 	int root = open_rootfs(q, c);
 	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
-	struct session_target t = { q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home };
-	if (root >= 0 && t.init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0))
+	struct session_target t = { q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
+				    c->name, &x.settings };
+	if (root >= 0 && t.init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0)) {
 		start_session(&t);
+		if (applies_settings)
+			apply_settings(&t);
+	}
 	if (root >= 0)
 		close(root);
 }
@@ -657,11 +694,12 @@ static const char *handle_exec(struct request *q)
 	int pty = -1, pid = 0;
 	const char *error = find_named(q, "name", &c);
 	error = error ? error : read_exec(q, &c, &x);
-	if (!error && find_running_init(q, c.name) < 0)
+	int is_new = !error && find_running_init(q, c.name) < 0;
+	if (is_new)
 		error = start_container(q, &c, NULL);
 	if (error)
 		return error;
-	start_user_session(q, &c);
+	start_user_session(q, &c, is_new);
 	build_cgroup_path(q, c.name, cgroup_dir, sizeof cgroup_dir);
 	struct exec_spec spec = { find_running_init(q, c.name), cgroup_dir, x.argv, x.env.vars, x.cwd, x.uid, x.uid,
 				  x.use_pty, x.rows, x.cols, c.id_base, q->s->env->is_rootless };
@@ -701,52 +739,140 @@ static const char *handle_resize(struct request *q)
 
 /* ---- apps, icon, stats ------------------------------------------------------------------ */
 
-static void write_categories(struct jw *w, const char *categories)
+/* A ';' list of a desktop entry as a JSON array ("\;" is a ';' inside an item). */
+static void write_list(struct jw *w, const char *key, const char *list)
 {
-	char copy[512];
-	snprintf(copy, sizeof copy, "%s", categories);
-	jw_key(w, "categories");
+	static char copy[8192];
+	snprintf(copy, sizeof copy, "%s", list);
+	jw_key(w, key);
 	jw_begin_array(w);
 	for (char *save = NULL, *c = strtok_r(copy, ";", &save); c; c = strtok_r(NULL, ";", &save))
 		jw_string(w, c);
 	jw_end_array(w);
 }
 
-static void write_app(struct jw *w, const struct desktop_app *a)
+static void write_words(struct jw *w, const char *key, const struct app_argv *a)
+{
+	jw_key(w, key);
+	jw_begin_array(w);
+	for (int i = 0; i < a->argc; i++)
+		jw_string(w, a->argv[i]);
+	jw_end_array(w);
+}
+
+/* argv without field codes and exec_args with them (empty when Exec is malformed). */
+static void write_exec(struct jw *w, const char *exec)
+{
+	static struct app_argv a;
+	jw_key_string(w, "exec", exec);
+	if (split_exec(exec, &a))
+		a.argc = 0;
+	write_words(w, "argv", &a);
+	if (split_exec_template(exec, &a))
+		a.argc = 0;
+	write_words(w, "exec_args", &a);
+}
+
+static void write_actions(struct jw *w, const struct desktop_app *a)
+{
+	jw_key(w, "actions");
+	jw_begin_array(w);
+	for (int i = 0; i < a->action_count; i++) {
+		jw_begin_object(w);
+		jw_key_string(w, "id", a->actions[i].id);
+		jw_key_string(w, "name", a->actions[i].name);
+		write_exec(w, a->actions[i].exec);
+		jw_key_string(w, "icon", a->actions[i].icon);
+		jw_end_object(w);
+	}
+	jw_end_array(w);
+}
+
+static const char *empty_as_null(const char *s)
+{
+	return *s ? s : NULL;
+}
+
+/* What version 2 adds (PROTOCOL.md, "apps"). */
+static void write_app_details(struct jw *w, const struct desktop_app *a)
+{
+	static struct app_argv args;
+	if (split_exec_template(a->exec, &args))
+		args.argc = 0;
+	write_words(w, "exec_args", &args);
+	write_list(w, "keywords", a->keywords);
+	write_list(w, "mime_types", a->mime_types);
+	jw_key_string_or_null(w, "startup_wm_class", empty_as_null(a->startup_wm_class));
+	jw_key_string_or_null(w, "path", empty_as_null(a->path));
+	jw_key_bool(w, "no_display", a->no_display);
+	jw_key_string(w, "file", a->file);
+	jw_key_string(w, "source", a->source ? a->source : "system");
+	jw_key_string_or_null(w, "flatpak", empty_as_null(a->flatpak));
+	write_actions(w, a);
+}
+
+static void write_app(struct jw *w, const struct desktop_app *a, long long version)
 {
 	jw_begin_object(w);
 	jw_key_string(w, "id", a->id);
 	jw_key_string(w, "name", a->name);
 	jw_key_string(w, "exec", a->exec);
-	jw_key(w, "argv");
-	jw_begin_array(w);
-	for (int i = 0; i < a->argv.argc; i++)
-		jw_string(w, a->argv.argv[i]);
-	jw_end_array(w);
+	write_words(w, "argv", &a->argv);
 	jw_key_string(w, "icon", a->icon);
 	jw_key_string_or_null(w, "icon_path", *a->icon_path ? a->icon_path : NULL);
 	jw_key_string_or_null(w, "icon_format", a->icon_format);
 	jw_key_bool(w, "terminal", a->terminal);
-	write_categories(w, a->categories);
+	write_list(w, "categories", a->categories);
+	if (version >= 2)
+		write_app_details(w, a);
 	jw_end_object(w);
+}
+
+/* The container's rootfs and its user's home (Android's storage, PROTOCOL.md "Container layout"). */
+struct opened_places {
+	struct app_places places;
+	char home[64];
+};
+
+static int open_places(struct request *q, const struct container *c, struct opened_places *o)
+{
+	char storage[PATH_MAX];
+	snprintf(o->home, sizeof o->home, "/home/%s", c->user);
+	snprintf(storage, sizeof storage, "%s/%u", q->s->env->media_root ? q->s->env->media_root : "", q->user);
+	o->places.root_fd = open_rootfs(q, c);
+	o->places.home_fd = q->s->env->media_root ? open(storage, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+	o->places.home = o->home;
+	return o->places.root_fd < 0 ? -1 : 0;
+}
+
+static void close_places(struct opened_places *o)
+{
+	if (o->places.root_fd >= 0)
+		close(o->places.root_fd);
+	if (o->places.home_fd >= 0)
+		close(o->places.home_fd);
 }
 
 static const char *handle_apps(struct request *q)
 {
 	struct container c;
+	struct opened_places o = { { -1, -1, "" }, "" };
 	struct desktop_app *apps = NULL;
+	long long version = 1;
 	const char *error = find_named(q, "name", &c);
-	int root = error ? -1 : open_rootfs(q, &c);
-	if (error || root < 0)
+	if (error || open_places(q, &c, &o)) {
+		close_places(&o);
 		return error ? error : "io";
-	int n = list_apps(root, json_string(q->j, "locale"), &apps);
-	close(root);
+	}
+	json_int(q->j, "version", &version);
+	int n = list_apps_in(&o.places, json_string(q->j, "locale"), json_bool(q->j, "all", 0), &apps);
+	close_places(&o);
 	struct jw w;
 	begin_reply(q, &w);
 	jw_key(&w, "apps");
 	jw_begin_array(&w);
 	for (int i = 0; i < n; i++)
-		write_app(&w, &apps[i]);
+		write_app(&w, &apps[i], version);
 	jw_end_array(&w);
 	free(apps);
 	send_reply(q, &w, -1);
@@ -754,10 +880,10 @@ static const char *handle_apps(struct request *q)
 }
 
 /* The icon path of the app with that desktop id; "" when it has none. */
-static void find_icon_path(int root, const char *app, char *out, size_t cap)
+static void find_icon_path(const struct app_places *p, const char *app, char *out, size_t cap)
 {
 	struct desktop_app *apps = NULL;
-	int n = list_apps(root, NULL, &apps);
+	int n = list_apps_in(p, NULL, 1, &apps);
 	*out = 0;
 	for (int i = 0; i < n; i++)
 		if (!strcmp(apps[i].id, app))
@@ -768,20 +894,23 @@ static void find_icon_path(int root, const char *app, char *out, size_t cap)
 static const char *handle_icon(struct request *q)
 {
 	struct container c;
+	struct opened_places o = { { -1, -1, "" }, "" };
 	char path[512];
 	const char *app = json_string(q->j, "app"), *given = json_string(q->j, "path"), *format = NULL;
 	const char *error = find_named(q, "name", &c);
+	int size = 0;
 	if (!error && !app && !given)
 		error = fail(q, "bad_request", "the request needs app or path");
-	int root = error ? -1 : open_rootfs(q, &c), size = 0;
-	if (error || root < 0)
+	if (error || open_places(q, &c, &o)) {
+		close_places(&o);
 		return error ? error : "io";
+	}
 	if (app)
-		find_icon_path(root, app, path, sizeof path);
+		find_icon_path(&o.places, app, path, sizeof path);
 	else
 		snprintf(path, sizeof path, "%s", given);
-	int fd = *path ? open_icon(root, path, &format, &size) : -1;
-	close(root);
+	int fd = *path ? open_icon_in(&o.places, path, &format, &size) : -1;
+	close_places(&o);
 	if (fd < 0)
 		return "no_icon";
 	struct jw w;
@@ -1127,6 +1256,39 @@ static const char *handle_disk_unshare(struct request *q)
 	return NULL;
 }
 
+/* ---- Android's settings ------------------------------------------------------------------ */
+
+/* Kept for the containers that start later, and applied to the running ones at once. */
+static const char *handle_settings(struct request *q)
+{
+	struct pc_settings s;
+	struct container list[CONTAINERS_MAX];
+	char path[PATH_MAX];
+	int applied = 0;
+	build_settings_path(q, path, sizeof path);
+	read_settings(path, &s);
+	if (merge_settings(&s, q->j))
+		return fail(q, "bad_request", "a setting is not valid");
+	snprintf(path, sizeof path, "%s/%u", q->s->env->data_root, q->user);
+	if (make_dirs(path, 0711))
+		return "io";
+	build_settings_path(q, path, sizeof path);
+	if (save_settings(path, &s))
+		return "io";
+	int n = list_containers(&q->st, q->user, list, CONTAINERS_MAX);
+	for (int i = 0; i < n; i++) {
+		if (find_running_init(q, list[i].name) < 0)
+			continue;
+		start_user_session(q, &list[i], 1);
+		applied++;
+	}
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key_int(&w, "applied", applied);
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -1136,7 +1298,7 @@ static const struct {
 	{ "version", handle_version }, { "list", handle_list },	    { "create", handle_create }, { "start", handle_start },
 	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
-	{ "android_shell", handle_android_shell },
+	{ "android_shell", handle_android_shell }, { "settings", handle_settings },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
 };

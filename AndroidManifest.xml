@@ -13,6 +13,12 @@
     <!-- vold lets go of a USB drive before a container gets the whole disk, and mounts it again afterwards. -->
     <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
 
+    <!-- Running a command in a new tab (RunActivity): the compositor's launcher entries of Linux apps made for a
+         terminal. Signature only: a command from any other app must not run in a container. -->
+    <permission
+        android:name="org.lineageos.pcterminal.permission.RUN"
+        android:protectionLevel="signature" />
+
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
@@ -36,6 +42,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- MainActivity with a command to run in a new tab (ACTION_RUN, MainActivity.runRequested). -->
+        <activity-alias
+            android:name=".RunActivity"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:permission="org.lineageos.pcterminal.permission.RUN" />
 
         <!-- Gives the drives back to Android once no container holds them. -->
         <service
