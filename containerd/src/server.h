@@ -7,6 +7,10 @@
 struct server {
 	const struct sys_env *env;
 	const struct sys_ops *ops;
+	/* The connection being served, set by its process: a long request (export, import) stops when the client
+	 * sends anything more or hangs up (PROTOCOL.md, "Cancelling"). */
+	int cancel_fd;
+	int has_cancel_fd;
 };
 
 /* A reply or event line (ending in '\n') and the fd to attach to it, or -1. The callee owns the fd. */

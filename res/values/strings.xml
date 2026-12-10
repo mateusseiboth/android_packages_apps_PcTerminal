@@ -86,4 +86,16 @@
     <string name="error_busy">Still in use. Unmount the drive in the container, or close what uses it, and try again.</string>
     <string name="error_share">The device could not be shared. Try again.</string>
     <string name="error_unmount">Android could not let go of the drive. Close the apps that use it and try again.</string>
+    <string name="action_backup">Back up</string>
+    <string name="action_restore">Restore a backup</string>
+    <string name="backup_running_title">Backing up %1$s</string>
+    <string name="restore_running_title">Restoring a backup</string>
+    <string name="backup_progress">%1$s and %2$d files so far.</string>
+    <string name="restore_title">Name of the restored container</string>
+    <string name="error_bad_archive">This file is not a backup of a container.</string>
+    <string name="features_heading">Linux features</string>
+    <string name="feature_gamepads">Game controllers in containers</string>
+    <string name="feature_kvm">KVM for emulators and virtual machines</string>
+    <string name="feature_kvm_missing">This PC has no KVM.</string>
+    <string name="feature_vpn">Containers use the VPN</string>
 </resources>

@@ -93,6 +93,7 @@ enum class ContainerError(val code: String) {
     SHARE_FAILED("share_failed"),
     UNSUPPORTED("unsupported"),
     IO("io"),
+    CANCELLED("cancelled"),
     UNREACHABLE("unreachable"),
 
     /** Not a daemon code: vold did not let go of a drive, so the app did not ask for it to be shared. */

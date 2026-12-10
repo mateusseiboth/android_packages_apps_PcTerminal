@@ -405,9 +405,30 @@ now per policy). A rule that netd refuses leaves the containers on the physical 
 `network.json` keeps what was applied together with the boot id, so rules lost at a reboot are added again. The
 switch is `vpn` (`follow` or `bypass`) in the `features` request and a toggle on the Devices page of the app.
 
-A VPN that Android keeps up with "block connections without VPN" (always-on lockdown) does not cover the containers'
-uids, so those containers are blocked while the VPN is down only when the VPN app lists them (it cannot: they are no
-package); with the switch on they follow the VPN while it exists and use the physical network when it does not.
+### Backup and restore
+
+Manage containers has **Back up** on each stopped container and **Restore a backup** under the list. Back up opens
+Android's document picker (`ACTION_CREATE_DOCUMENT`, suggested name `<container>-<yyyymmdd>.tar.zst`), where the person
+chooses the folder; the app opens that document and hands its fd to the daemon with `export`. Restore opens the
+picker for a file, asks for the new container's name and hands the fd to `import`.
+
+- **Format.** A tar (ustar, pax records for long names and big sizes, hard links, symbolic links) compressed with
+  zstd (level 3, with a checksum), the container's ids as they are inside it (host ids minus the range's base).
+  The first entry after the root is `.pc-backup.json` (`format`, `name`, `distro`, `release`, `user`, `created`);
+  `import` reads it, takes it out of the rootfs and makes the container again. Device nodes and sockets are left out.
+  The tar writer is `tar_write.c`, the zstd glue `backup.c` (libzstd, `shared_libs` in `Android.bp`, whose
+  visibility `external/zstd` has to give to this package).
+- **Stopped containers only** (`running` otherwise): a running rootfs changes under the reader.
+- **Progress and cancel.** Both reply with `progress` events (tar bytes and entries so far). The Cancel button sends a
+  line on the same connection (`cancel`); the daemon polls its client's socket between entries and 64 KiB chunks, and
+  stops with `cancelled` when the client sent anything or hung up. A cancelled or failed export has its document
+  deleted by the app; an import removes what it made.
+- **Import** decodes in a child process into a pipe that `extract_tar` reads (the same code as `create`), into a
+  container of a temporary name (`import-<pid>`), and renames it once the archive's metadata is valid; a stream that
+  ends early or does not decode is `bad_archive`, a name in use is `exists`.
+- Not saved: extended attributes and file capabilities (`ping` may need `setcap` again), because `tar.c` does not read
+  them either. The backup does not include `/media` or the person's `/home` files kept in Android's storage (the
+  home is a bind mount of Android's storage, not part of the rootfs).
 
 ### Window buttons
 

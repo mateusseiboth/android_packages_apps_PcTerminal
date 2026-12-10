@@ -3,14 +3,17 @@ package org.lineageos.pcterminal.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -18,6 +21,8 @@ import org.lineageos.pcterminal.R
 import org.lineageos.pcterminal.TerminalUi
 import org.lineageos.pcterminal.TerminalViewModel
 import org.lineageos.pcterminal.core.Container
+import org.lineageos.pcterminal.core.Features
+import org.lineageos.pcterminal.core.FeaturesUpdate
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.UsbDevice
 import org.lineageos.pcterminal.core.UsbDisk
@@ -29,6 +34,7 @@ fun DevicesPage(ui: TerminalUi, viewModel: TerminalViewModel) {
     Page {
         item { Text(stringResource(R.string.devices_title), style = MaterialTheme.typography.headlineSmall) }
         if (ui.containers.isEmpty()) item { Text(stringResource(R.string.devices_no_containers)) }
+        ui.features?.let { features -> item { FeaturesCard(features, viewModel) } }
         item { Text(stringResource(R.string.devices_usb_heading), style = MaterialTheme.typography.titleMedium) }
         if (ui.usbDevices.isEmpty()) item { Text(stringResource(R.string.devices_empty)) }
         items(ui.usbDevices, key = { "usb-${it.bus}-${it.dev}" }) { UsbDeviceCard(it, ui, viewModel) }
@@ -94,5 +100,27 @@ private fun DiskCard(disk: UsbDisk, ui: TerminalUi, viewModel: TerminalViewModel
                 }
             }
         }
+    }
+}
+
+/** The switches of the containers: game controllers, KVM and the VPN (README, "Gamepads, KVM and the VPN"). */
+@Composable
+private fun FeaturesCard(features: Features, viewModel: TerminalViewModel) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.features_heading), style = MaterialTheme.typography.titleMedium)
+            FeatureRow(R.string.feature_gamepads, features.isGamepads, true) { viewModel.setFeatures(FeaturesUpdate(isGamepads = it)) }
+            FeatureRow(R.string.feature_kvm, features.isKvm, features.isKvmAvailable) { viewModel.setFeatures(FeaturesUpdate(isKvm = it)) }
+            if (!features.isKvmAvailable) Subtitle(stringResource(R.string.feature_kvm_missing))
+            FeatureRow(R.string.feature_vpn, features.isVpnFollowed, true) { viewModel.setFeatures(FeaturesUpdate(isVpnFollowed = it)) }
+        }
+    }
+}
+
+@Composable
+private fun FeatureRow(label: Int, isOn: Boolean, isEnabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(label), Modifier.weight(1f))
+        Switch(checked = isOn, onCheckedChange = onChange, enabled = isEnabled)
     }
 }

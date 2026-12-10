@@ -208,6 +208,29 @@ at once, `start` and the watcher do it for the others, and a controller that is 
 within a moment. `vpn` is `follow` or `bypass` (see `network`). `kvm_available` is whether the host has
 `/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. Errors: `bad_request`, `io`.
 
+### `export`
+
+`{"id":32,"cmd":"export","name":"debian"}` with a writable fd -> `progress` events, then `{"id":32,"ok":true,"bytes":123456,"files":41000}`
+
+Writes the stopped container as a tar compressed with zstd into the fd (README, "Backup and restore"): the rootfs
+with the container's own ids, its first entry `.pc-backup.json` with the container's `name`, `distro`, `release`,
+`user` and `created`. Events: `{"id":32,"event":"progress","bytes":...,"files":...}`, as `create`. `bytes` in the reply
+is the compressed size. Errors: `not_found`, `running`, `no_fd`, `io`, `cancelled`.
+
+### `import`
+
+`{"id":33,"cmd":"import","name":"debian-copy"}` with a readable fd -> `progress` events, then `{"id":33,"ok":true,"container":{...}}`
+
+Makes a container from an archive `export` wrote: the fd reads as that zstd stream. `name` (optional) replaces the
+archive's. Events and reply as `create`. On failure nothing is left behind. Errors: `bad_name`, `exists`, `no_fd`,
+`bad_archive` (not zstd, not a tar, or without `.pc-backup.json`), `no_space`, `io`, `cancelled`.
+
+### Cancelling
+
+`export` and `import` run long. While one runs, the client cancels it by sending any line on the same connection
+(the app sends `{"id":0,"cmd":"cancel"}`) or by closing it: the daemon polls the connection between entries and
+chunks and ends the request with the error `cancelled`.
+
 ### `android_shell`
 
 A shell on Android itself, outside every container, as `adb shell` gives it: `/system/bin/sh` as the

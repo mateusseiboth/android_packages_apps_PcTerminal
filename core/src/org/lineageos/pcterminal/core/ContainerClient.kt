@@ -61,6 +61,29 @@ class ContainerClient<F>(private val transport: Transport<F>) {
         (if (dns.isEmpty()) emptyMap() else mapOf("dns" to dns)) +
             (if (vpn == null) emptyMap() else mapOf("vpn_net_id" to vpn.netId, "vpn_dns" to vpn.dns))
 
+    /** The stopped container as a zstd archive into [target], a file opened for writing; [onProgress] gets tar bytes and files. */
+    fun exportContainer(name: String, target: F, onProgress: (Long, Long) -> Unit): DaemonResult<Unit> = request(
+        mapOf("cmd" to "export", "name" to name),
+        fd = target,
+        onEvent = { onProgress(it.long("bytes") ?: 0, it.long("files") ?: 0) },
+    ) { }
+
+    /** A container made from the archive in [source]; [name] replaces the one the archive carries. */
+    fun importContainer(source: F, name: String?, onProgress: (Long, Long) -> Unit): DaemonResult<Container> = request(
+        mapOf("cmd" to "import") + (if (name == null) emptyMap() else mapOf("name" to name)),
+        fd = source,
+        onEvent = { onProgress(it.long("bytes") ?: 0, it.long("files") ?: 0) },
+    ) { reply -> reply.containerOf() }
+
+    /** Stops the export or import this connection is running; its reply (error cancelled) still arrives. */
+    fun cancel() {
+        try {
+            transport.send("{\"id\":0,\"cmd\":\"cancel\"}\n", null)
+        } catch (e: IOException) {
+            // The daemon is gone: nothing left to cancel.
+        }
+    }
+
     fun stop(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "stop", "name" to name)) { }
 
     fun delete(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "delete", "name" to name)) { }

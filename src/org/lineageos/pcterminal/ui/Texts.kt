@@ -18,6 +18,7 @@ val ERROR_TEXTS: Map<ContainerError, Int> = mapOf(
     ContainerError.BUSY to R.string.error_busy,
     ContainerError.SHARE_FAILED to R.string.error_share,
     ContainerError.UNMOUNT_FAILED to R.string.error_unmount,
+    ContainerError.BAD_ARCHIVE to R.string.error_bad_archive,
 )
 
 fun findErrorText(error: ContainerError): Int = ERROR_TEXTS[error] ?: R.string.error_generic
