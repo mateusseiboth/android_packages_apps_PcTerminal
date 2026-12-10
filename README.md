@@ -387,6 +387,28 @@ daemon's `features` request (Terminal, Settings page; PROTOCOL.md).
   node's mode is kept (`ueventd.rc` decides it).
 - **VPN.** See "Network and VPN".
 
+### Network and VPN
+
+The containers share the host network (no network namespace) and their uids are no app's, so no app VPN covers
+them: before this, their traffic left through the physical network even while a VPN was up, and the app wrote the
+physical network's name servers because a VPN's (Tailscale's `100.100.100.100`) only answers inside the tunnel.
+
+Now they **follow the active VPN by default**, like Android apps, and the person can let them bypass it. The
+Terminal app reads the active network (`ConnectivityManager.activeNetwork` when it has `TRANSPORT_VPN`: its netd id
+from the network handle, `netId << 32 | 0xcafed00d`, and its name servers) and sends it with `start` and `network`
+(`NetworkPolicyService` watches the VPN and the default network and sends it again at each change). When the switch
+says follow, the daemon gives the containers' uid range to that network with netd's `ndc network users add`, the call
+ConnectivityService makes for the users of a VPN, and takes it from the previous VPN's network with `remove`; the
+traffic of the range then matches the VPN's ip rules and leaves through the tunnel. The name servers come from the
+network the containers actually use: the VPN's when followed, the physical network's otherwise (the logic of #262,
+now per policy). A rule that netd refuses leaves the containers on the physical network with its name servers.
+`network.json` keeps what was applied together with the boot id, so rules lost at a reboot are added again. The
+switch is `vpn` (`follow` or `bypass`) in the `features` request and a toggle on the Devices page of the app.
+
+A VPN that Android keeps up with "block connections without VPN" (always-on lockdown) does not cover the containers'
+uids, so those containers are blocked while the VPN is down only when the VPN app lists them (it cannot: they are no
+package); with the switch on they follow the VPN while it exists and use the physical network when it does not.
+
 ### Window buttons
 
 GTK apps (Firefox, GNOME apps) draw their own title bar, and GNOME's default `button-layout` shows only close. The
@@ -546,8 +568,11 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
   stop it; opening Terminal starts it again).
 - **Window buttons** are written at every start only when missing; a GTK app started before the container's
   first start after this change shows the old layout until restarted.
-- **Name servers** are written at start; a network change while the container runs keeps the old ones until it
-  restarts.
+- **Name servers** are written at start and again by `network` whenever the VPN or the default network changes
+  (`NetworkPolicyService`, which Android may stop; opening Terminal starts it again).
+- **The VPN rules** are written against netd's source and not run on a device: that `network users add` accepts the
+  uid range on a VPN network, that the ip rules then route the container's traffic into the tunnel, and that the
+  range is given back when the VPN goes away are for a device to confirm.
 - **`/dev/snd`** is shared, but its nodes are `0660 system:audio`: the container's uids cannot open them, and
   Android's audio server holds the cards. Sound goes through PipeWire and the compositor's pipe (see Session).
 - **The session** is checked only at `start` and `exec`: a piece that stops is started again at the next one.

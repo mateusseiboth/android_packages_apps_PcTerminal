@@ -85,8 +85,13 @@ struct sys_ops {
 	 * on the host keeps its owner and mode), and lazily detaches the nodes at the paths in detach. */
 	int (*sync_nodes)(const struct sys_env *env, const struct media_spec *spec, const struct node_spec *attach, int attach_count,
 			  const char *const *detach, int detach_count);
+	/* Moves the user's containers' uid range from the network old_id (0: none) to new_id (0: none), netd's
+	 * `network users`, so their traffic follows the VPN of that network. NULL when the host cannot. Not an error
+	 * when old_id is already gone; -1 when new_id could not be given the range. */
+	int (*sync_vpn)(const struct sys_env *env, unsigned user, long long old_id, long long new_id);
 };
 
+int linux_sync_vpn(const struct sys_env *env, unsigned user, long long old_id, long long new_id);
 const struct sys_env *linux_sys_env(void);
 const struct sys_ops *linux_sys_ops(void);
 /* Host trials: files keep the daemon user as owner. */

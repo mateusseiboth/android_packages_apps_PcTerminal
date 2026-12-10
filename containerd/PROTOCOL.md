@@ -93,7 +93,22 @@ Starts the container's init, then the session of the container's user: a D-Bus s
 `pipewire-pulse`, and `xwayland-satellite` on `:0`, each only when its programs are in the container (README,
 "Session"), and applies the stored Android settings (see `settings`). A missing piece never fails the request. `dns` (optional, at most 3 IPv4 or IPv6 addresses) is written to the
 container's `/etc/resolv.conf`, also when the container already runs (the network may have changed); without it the
-file is left as it is. Starting a running container succeeds and only starts the session pieces that are not running. Errors: `not_found`, `start_failed`.
+file is left as it is. `vpn_net_id` and `vpn_dns` (optional) name the active VPN: its netd network id (0 for none, at most 65535)
+and its name servers; with them the VPN policy is applied first (see `network`) and, when the containers follow the VPN now, `vpn_dns`
+takes the place of `dns` in the file. Without `vpn_net_id` the policy stays as it was. Starting a running container succeeds and only starts the session pieces that are not running. Errors: `not_found`, `start_failed`, `bad_request`.
+
+### `network`
+
+`{"id":31,"cmd":"network","dns":["192.168.1.1"],"vpn_net_id":104,"vpn_dns":["100.100.100.100"]}` -> `{"id":31,"ok":true,"vpn_net_id":104}`
+
+The network changed (README, "Network and VPN"). The members are those of `start`. The containers' uid range
+(`2000000000 + userId * 100000`, 65536 ids) is given to the VPN's network with netd (`ndc network users add`) when
+the `vpn` switch (see `features`) says `follow`, and taken from the one it held before; `bypass`, or `vpn_net_id` 0,
+leaves them on the physical network. Every running container's `/etc/resolv.conf` is rewritten with `vpn_dns` when
+they follow the VPN, else with `dns`. The reply says which network the containers follow now (0 none): netd
+refusing the range leaves them on the physical network and answers 0. The network id and what was applied are kept
+in `/data/linux/<userId>/network.json` with the boot id, because netd forgets the rules at a reboot. Errors:
+`bad_request`.
 
 ### `stop`
 

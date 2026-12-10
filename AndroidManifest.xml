@@ -50,6 +50,11 @@
             android:exported="true"
             android:permission="org.lineageos.pcterminal.permission.RUN" />
 
+        <!-- Keeps the containers on Android's VPN and on the name servers of the network in use. -->
+        <service
+            android:name=".NetworkPolicyService"
+            android:exported="false" />
+
         <!-- Gives the drives back to Android once no container holds them. -->
         <service
             android:name=".DiskReturnService"

@@ -51,6 +51,25 @@ data class UsbDisk(
     val container: String?,
 )
 
+/** The active VPN's network id (netd's, 0 when there is none) and its name servers (README, "Network and VPN"). */
+data class VpnNetwork(val netId: Int, val dns: List<String>) {
+    companion object {
+        val NONE = VpnNetwork(0, emptyList())
+    }
+}
+
+/** The switches of the containers (README, "Gamepads, KVM and the VPN") and what the host has for them. */
+data class Features(
+    val isGamepads: Boolean,
+    val isKvm: Boolean,
+    val isVpnFollowed: Boolean,
+    val isKvmAvailable: Boolean,
+    val gamepadNodes: Int,
+)
+
+/** A change of the switches: only the members that are not null are sent. */
+data class FeaturesUpdate(val isGamepads: Boolean? = null, val isKvm: Boolean? = null, val isVpnFollowed: Boolean? = null)
+
 /** A shell on a pty: its pid inside the container and the pty master. */
 data class Shell<F>(val pid: Long, val pty: F)
 
