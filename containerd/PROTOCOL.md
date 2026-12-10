@@ -92,8 +92,8 @@ On failure nothing is left behind. Errors: `bad_name`, `bad_user`, `exists`, `no
 Starts the container's init, then the session of the container's user: a D-Bus session bus, PipeWire with
 `pipewire-pulse`, and `xwayland-satellite` on `:0`, each only when its programs are in the container (README,
 "Session"), and applies the stored Android settings (see `settings`). A missing piece never fails the request. `dns` (optional, at most 3 IPv4 or IPv6 addresses) is written to the
-container's `/etc/resolv.conf`; without it the file is left as it is. Starting a running container
-succeeds and only starts the session pieces that are not running. Errors: `not_found`, `start_failed`.
+container's `/etc/resolv.conf`, also when the container already runs (the network may have changed); without it the
+file is left as it is. Starting a running container succeeds and only starts the session pieces that are not running. Errors: `not_found`, `start_failed`.
 
 ### `stop`
 
