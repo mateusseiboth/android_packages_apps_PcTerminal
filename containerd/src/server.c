@@ -17,6 +17,8 @@
 #include "cgroup.h"
 #include "desktop.h"
 #include "devices.h"
+#include "switches.h"
+#include "hostdev.h"
 #include "ids.h"
 #include "inroot.h"
 #include "json.h"
@@ -244,6 +246,9 @@ static const char *start_container(struct request *q, const struct container *c,
 		return "start_failed";
 	}
 	sync_media(env, q->s->ops, pid, c->id_base);
+	struct pc_features features;
+	read_user_features(env, q->user, &features);
+	sync_host_devices(env, q->s->ops, pid, c->id_base, &features);
 	return NULL;
 }
 
@@ -1305,6 +1310,59 @@ static const char *handle_settings(struct request *q)
 	return NULL;
 }
 
+/* ---- features: controllers, KVM and the VPN ---------------------------------------------- */
+
+static void write_features(struct jw *w, const struct sys_env *env, const struct pc_features *f)
+{
+	struct node_set pads;
+	jw_key_bool(w, "gamepads", f->gamepads);
+	jw_key_bool(w, "kvm", f->kvm);
+	jw_key_string(w, "vpn", f->vpn_follow ? "follow" : "bypass");
+	jw_key_bool(w, "kvm_available", has_host_kvm(env));
+	jw_key_int(w, "gamepad_nodes", list_gamepad_nodes(env, &pads));
+}
+
+/* The running containers show the controllers and /dev/kvm the switches now allow. */
+static void sync_running_devices(const struct request *q, const struct pc_features *f)
+{
+	struct container list[CONTAINERS_MAX];
+	int n = list_containers(&q->st, q->user, list, CONTAINERS_MAX);
+	for (int i = 0; i < n; i++) {
+		int init = find_running_init(q, list[i].name);
+		if (init > 0)
+			sync_host_devices(q->s->env, q->s->ops, init, list[i].id_base, f);
+	}
+}
+
+static int has_feature_members(const struct json *j)
+{
+	return json_find(j, "gamepads") || json_find(j, "kvm") || json_find(j, "vpn");
+}
+
+static const char *handle_features(struct request *q)
+{
+	struct pc_features f;
+	char path[PATH_MAX];
+	build_features_path(q->s->env, q->user, path, sizeof path);
+	read_features(path, &f);
+	if (has_feature_members(q->j)) {
+		if (merge_features(&f, q->j))
+			return fail(q, "bad_request", "gamepads and kvm are true or false, vpn is follow or bypass");
+		snprintf(path, sizeof path, "%s/%u", q->s->env->data_root, q->user);
+		if (make_dirs(path, 0711))
+			return "io";
+		build_features_path(q->s->env, q->user, path, sizeof path);
+		if (save_features(path, &f))
+			return "io";
+		sync_running_devices(q, &f);
+	}
+	struct jw w;
+	begin_reply(q, &w);
+	write_features(&w, q->s->env, &f);
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
 /* ---- dispatch --------------------------------------------------------------------------- */
 
 static const struct {
@@ -1314,7 +1372,7 @@ static const struct {
 	{ "version", handle_version }, { "list", handle_list },	    { "create", handle_create }, { "start", handle_start },
 	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
-	{ "android_shell", handle_android_shell }, { "settings", handle_settings },
+	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
 };

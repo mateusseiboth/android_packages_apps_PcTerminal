@@ -22,6 +22,8 @@ int find_node_holders(const struct server *s, struct node_holder *out, int max);
 int lock_nodes(const struct sys_env *env);
 /* Tells the watcher that a container's nodes changed (it has no other way to hear of a request). */
 void notify_nodes_changed(const struct sys_env *env);
+/* Whether the container's own file of a node is the one of a host node that is gone (its link count is 0). */
+int is_node_gone(const struct sys_env *env, int init_pid, const char *path);
 /* Brings the nodes of one running container up to date: detaches the ones whose device is gone, attaches the
  * partitions a held disk has now. */
 void refresh_nodes(const struct sys_env *env, const struct sys_ops *ops, int init_pid, unsigned id_base);

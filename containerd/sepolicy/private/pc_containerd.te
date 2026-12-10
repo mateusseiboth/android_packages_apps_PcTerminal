@@ -27,6 +27,12 @@ allow pc_containerd pc_linux_data_file:file { create open write getattr setattr 
 allow pc_containerd pc_wayland_data_file:dir { open read search getattr setattr add_name write create mounton };
 allow pc_containerd self:capability { chown fowner };
 
+# Game controllers and /dev/kvm given to the containers (README, "Gamepads, KVM and the VPN"): the same clone of a
+# device node's mount, of the input devices' event and joystick nodes and of the KVM device, and the sysfs
+# folders that say which input devices are game controllers. The uevents of the input subsystem wake the watcher.
+allow pc_containerd { input_device kvm_device }:dir { search getattr };
+allow pc_containerd { input_device kvm_device }:chr_file getattr;
+
 # TODO enforcing. What the service does that AOSP's neverallows forbid to a coredomain or that needs new
 # rules (README, "SELinux"):
 #   mounting proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and bind mounts below /data/linux (domain.te:

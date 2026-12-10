@@ -99,7 +99,7 @@ void notify_nodes_changed(const struct sys_env *env)
 
 /* The container's own file of the node: its link count is 0 once the host removed the node (the mount keeps the
  * node's inode alive, unlinked). Read through the init's root, which crosses into the container's mounts. */
-static int is_node_gone(const struct sys_env *env, int init_pid, const char *path)
+int is_node_gone(const struct sys_env *env, int init_pid, const char *path)
 {
 	char full[PATH_MAX];
 	struct stat st;
@@ -203,7 +203,7 @@ int open_uevent_socket(void)
 /* A uevent is "action@path", then KEY=value pairs, all separated by NUL. */
 static int is_device_event(const char *buf, size_t len)
 {
-	static const char *const SUBSYSTEMS[] = { "SUBSYSTEM=usb", "SUBSYSTEM=block" };
+	static const char *const SUBSYSTEMS[] = { "SUBSYSTEM=usb", "SUBSYSTEM=block", "SUBSYSTEM=input" };
 	for (size_t i = 0; i < sizeof SUBSYSTEMS / sizeof *SUBSYSTEMS; i++)
 		if (memmem(buf, len, SUBSYSTEMS[i], strlen(SUBSYSTEMS[i])))
 			return 1;
