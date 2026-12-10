@@ -455,6 +455,18 @@ static void send_state(const struct request *q, const char *state)
 	send_reply(q, &w, -1);
 }
 
+/* A running container keeps the file its last start wrote, and the network may have changed since (a hotspot
+ * hands out another name server each time): a start that brings the current ones rewrites it. */
+static void refresh_resolv(const struct request *q, const struct container *c, const char *resolv)
+{
+	char rootfs[PATH_MAX], path[PATH_MAX + 32];
+	if (!resolv)
+		return;
+	build_container_path(&q->st, q->user, c->name, "rootfs", rootfs, sizeof rootfs);
+	snprintf(path, sizeof path, "%s/etc/resolv.conf", rootfs);
+	save_text_file(path, resolv, 0644);
+}
+
 static const char *handle_start(struct request *q)
 {
 	struct container c;
@@ -462,12 +474,13 @@ static const char *handle_start(struct request *q)
 	const char *resolv = NULL;
 	const char *error = find_named(q, "name", &c);
 	int is_new = !error && find_running_init(q, c.name) < 0;
-	if (is_new) {
-		error = build_resolv(q, text, sizeof text, &resolv);
-		error = error ? error : start_container(q, &c, resolv);
-	}
+	error = error ? error : build_resolv(q, text, sizeof text, &resolv);
+	if (is_new && !error)
+		error = start_container(q, &c, resolv);
 	if (error)
 		return error;
+	if (!is_new)
+		refresh_resolv(q, &c, resolv);
 	start_user_session(q, &c, is_new);
 	send_state(q, "running");
 	return NULL;
