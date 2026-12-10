@@ -368,6 +368,25 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
   ext4, FAT or NTFS on `/dev/sdX1` does not work there, `mkfs`, `fsck` and `dd` do, and `ntfs-3g`, `exfatfs` and
   other FUSE drivers mount (`/dev/fuse` is shared). Host trials (`--rootless`) share nothing (`unsupported`).
 
+### Gamepads, KVM and the VPN
+
+Three switches per Android user, all on by default, kept in `/data/linux/<userId>/features.json` and set with the
+daemon's `features` request (Terminal, Settings page; PROTOCOL.md).
+
+- **Game controllers.** The input devices of the host that have a button from `BTN_JOYSTICK` to the end of
+  `BTN_GAMEPAD` (read from `/sys/class/input/inputN/capabilities/key`; keyboards, mice and touch screens have
+  none) give their `/dev/input/eventN` and, when the kernel has the joydev driver, `/dev/input/jsN` to every
+  running container, as the USB nodes are given: an id-mapped clone of the node, so the container's user owns it
+  and SDL, Steam, RetroArch and libinput open it. The container's `/sys` is the host's, so they find the device's
+  name and ids there. The watcher listens to the input subsystem's uevents and attaches a controller plugged in
+  later and detaches one that was unplugged, by the link count of the node, as for USB. Android reads the
+  same device at the same time (evdev has more than one reader), so its buttons still act in Android while a game
+  uses them. `start` attaches the nodes too. Hosts without controllers attach nothing.
+- **KVM.** `/dev/kvm`, when the host has it, in the same way: owner and group show as the container's user, so
+  QEMU, libvirt's session mode, the Android emulator and Waydroid-like tools open it without a `kvm` group. The host
+  node's mode is kept (`ueventd.rc` decides it).
+- **VPN.** See "Network and VPN".
+
 ### Window buttons
 
 GTK apps (Firefox, GNOME apps) draw their own title bar, and GNOME's default `button-layout` shows only close. The

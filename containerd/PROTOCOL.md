@@ -179,6 +179,20 @@ and runs, as the container's user, a script that sets `org.gnome.desktop.interfa
 is up. `LANG` and `XCURSOR_SIZE` of later `exec` requests follow (see `exec`). Errors: `bad_request` (a value that is
 not valid; nothing is stored), `io`.
 
+### `features`
+
+`{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow"}` ->
+`{"id":30,"ok":true,"gamepads":true,"kvm":true,"vpn":"follow","kvm_available":true,"gamepad_nodes":2}`
+
+The switches of the caller's containers (README, "Gamepads, KVM and the VPN"), all on by default. Every member of
+the request is optional: without any, the reply only reads them. `gamepads` shows the host's game controllers
+(`/dev/input/eventN` and `/dev/input/jsN` of the input devices that have a joystick or gamepad button) in every
+running container, and `kvm` shows `/dev/kvm`, each as an id-mapped clone owned by the container's user. They are
+kept in `/data/linux/<userId>/features.json` (root's, 0600); the request applies them to the running containers
+at once, `start` and the watcher do it for the others, and a controller that is unplugged or plugged in follows
+within a moment. `vpn` is `follow` or `bypass` (see `network`). `kvm_available` is whether the host has
+`/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. Errors: `bad_request`, `io`.
+
 ### `android_shell`
 
 A shell on Android itself, outside every container, as `adb shell` gives it: `/system/bin/sh` as the

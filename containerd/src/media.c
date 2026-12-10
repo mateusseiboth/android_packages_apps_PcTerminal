@@ -15,6 +15,8 @@
 #include <unistd.h>
 
 #include "cgroup.h"
+#include "switches.h"
+#include "hostdev.h"
 #include "nodes.h"
 #include "store.h"
 #include "util.h"
@@ -124,13 +126,16 @@ static void sync_user(const struct server *s, unsigned user)
 	struct store st = { s->env->data_root };
 	struct container list[CONTAINERS_MAX];
 	char dir[PATH_MAX];
+	struct pc_features features;
 	int n = list_containers(&st, user, list, CONTAINERS_MAX);
+	read_user_features(s->env, user, &features);
 	for (int i = 0; i < n; i++) {
 		build_cgroup_dir(s->env->cgroup_root, user, list[i].name, dir, sizeof dir);
 		int init = find_init_pid(dir, s->env->proc);
 		if (init > 0) {
 			sync_media(s->env, s->ops, init, list[i].id_base);
 			refresh_nodes(s->env, s->ops, init, list[i].id_base);
+			sync_host_devices(s->env, s->ops, init, list[i].id_base, &features);
 		}
 	}
 }
