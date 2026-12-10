@@ -85,6 +85,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch(Dispatchers.IO) { onLaunch() }
         DiskReturnService.start(application)
+        NetworkPolicyService.start(application)
     }
 
     private fun onLaunch() {
@@ -134,9 +135,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                 val (rows, cols) = lastSize
                 startCompositor()
                 val dns = findDnsServers(getApplication())
+                val vpn = findVpnNetwork(getApplication())
                 val opened = DaemonConnection.withClient { client ->
                     // A stopped container starts here with the network's name servers.
-                    client.start(name, dns)
+                    client.start(name, dns, vpn)
                     client.openShell(name, rows, cols, asRoot)
                 }
                 when (val result = opened) {
@@ -158,8 +160,9 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
             withBusy(name) {
                 val (rows, cols) = lastSize
                 val dns = findDnsServers(getApplication())
+                val vpn = findVpnNetwork(getApplication())
                 val opened = DaemonConnection.withClient { client ->
-                    client.start(name, dns)
+                    client.start(name, dns, vpn)
                     client.openShell(name, rows, cols, argv = argv, cwd = cwd)
                 }
                 when (val result = opened) {
@@ -234,7 +237,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     // ---- managing ------------------------------------------------------------------------
 
-    fun start(name: String) = runOnContainer(name) { it.start(name, findDnsServers(getApplication())) }
+    fun start(name: String) = runOnContainer(name) { it.start(name, findDnsServers(getApplication()), findVpnNetwork(getApplication())) }
 
     fun stop(name: String) = runOnContainer(name) { it.stop(name) }
 
@@ -346,7 +349,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     /** Sharing needs a running container: a stopped one starts first, with the network's name servers. */
     private fun startThen(client: ContainerClient<FileDescriptor>, container: String, action: () -> DaemonResult<Unit>): DaemonResult<Unit> {
-        val started = client.start(container, findDnsServers(getApplication()))
+        val started = client.start(container, findDnsServers(getApplication()), findVpnNetwork(getApplication()))
         return if (started is DaemonResult.Failed) DaemonResult.Failed(started.error) else action()
     }
 

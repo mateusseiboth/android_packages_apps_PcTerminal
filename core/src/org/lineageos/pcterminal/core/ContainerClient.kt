@@ -32,8 +32,34 @@ class ContainerClient<F>(private val transport: Transport<F>) {
             onEvent = { onProgress(it.long("bytes") ?: 0, it.long("files") ?: 0) },
         ) { reply -> reply.containerOf() }
 
-    fun start(name: String, dns: List<String>): DaemonResult<Unit> =
-        request(mapOf("cmd" to "start", "name" to name) + (if (dns.isEmpty()) emptyMap() else mapOf("dns" to dns))) { }
+    /** [vpn] is the active VPN when the caller knows it ([VpnNetwork.NONE] for none); null leaves the policy as it is. */
+    fun start(name: String, dns: List<String>, vpn: VpnNetwork? = null): DaemonResult<Unit> =
+        request(mapOf("cmd" to "start", "name" to name) + dnsMembers(dns, vpn)) { }
+
+    /** The network changed: the running containers get its name servers and the VPN policy follows [vpn]. */
+    fun network(dns: List<String>, vpn: VpnNetwork): DaemonResult<Unit> =
+        request(mapOf("cmd" to "network") + dnsMembers(dns, vpn)) { }
+
+    fun features(update: FeaturesUpdate = FeaturesUpdate()): DaemonResult<Features> {
+        val members = listOfNotNull(
+            update.isGamepads?.let { "gamepads" to it },
+            update.isKvm?.let { "kvm" to it },
+            update.isVpnFollowed?.let { "vpn" to if (it) "follow" else "bypass" },
+        ).toMap()
+        return request(mapOf("cmd" to "features") + members) { reply ->
+            Features(
+                reply["gamepads"] != false,
+                reply["kvm"] != false,
+                reply["vpn"] != "bypass",
+                reply["kvm_available"] == true,
+                reply.long("gamepad_nodes")?.toInt() ?: 0,
+            )
+        }
+    }
+
+    private fun dnsMembers(dns: List<String>, vpn: VpnNetwork?): Map<String, Any?> =
+        (if (dns.isEmpty()) emptyMap() else mapOf("dns" to dns)) +
+            (if (vpn == null) emptyMap() else mapOf("vpn_net_id" to vpn.netId, "vpn_dns" to vpn.dns))
 
     fun stop(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "stop", "name" to name)) { }
 

@@ -1063,13 +1063,15 @@ const struct sys_env *linux_sys_env(void)
 const struct sys_ops *linux_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, linux_chown_at,
-					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media, linux_sync_nodes };
+					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media, linux_sync_nodes,
+					    linux_sync_vpn };
 	return &ops;
 }
 
 const struct sys_ops *linux_rootless_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, keep_owner,
-					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media, linux_sync_nodes };
+					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media, linux_sync_nodes,
+					    NULL };
 	return &ops;
 }

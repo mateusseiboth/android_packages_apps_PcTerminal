@@ -24,6 +24,7 @@
 #include "json.h"
 #include "media.h"
 #include "mounts.h"
+#include "netpolicy.h"
 #include "nodes.h"
 #include "runtime.h"
 #include "session.h"
@@ -433,22 +434,48 @@ static const char *handle_create(struct request *q)
 
 /* ---- start, stop, delete, rename -------------------------------------------------------- */
 
-static const char *build_resolv(struct request *q, char *out, size_t cap, const char **resolv)
+static const char *read_resolv(struct request *q, const char *key, char *out, size_t cap, const char **resolv)
 {
-	const struct json *dns = json_find(q->j, "dns");
+	const struct json *dns = json_find(q->j, key);
 	const char *servers[DNS_MAX];
 	size_t n = json_count(dns);
 	*resolv = NULL;
 	if (!dns)
 		return NULL;
 	if (dns->type != JSON_ARRAY || n > DNS_MAX)
-		return fail(q, "bad_request", "dns is a list of at most 3 addresses");
+		return fail(q, "bad_request", "dns and vpn_dns are lists of at most 3 addresses");
 	for (size_t i = 0; i < n; i++) {
 		servers[i] = json_at(dns, i)->type == JSON_STRING ? json_at(dns, i)->str : "";
 	}
 	if (build_resolv_conf(servers, (int)n, out, cap))
 		return fail(q, "bad_request", "dns holds something that is not an address");
 	*resolv = out;
+	return NULL;
+}
+
+/* The network the containers use: the request's `dns` (the physical network's), and, when it names the active
+ * VPN (vpn_net_id, vpn_dns), the policy applied (netpolicy.h) and the VPN's name servers when the containers
+ * follow it now. Without vpn_net_id the policy is left as it is. */
+static const char *build_resolv(struct request *q, char *out, size_t cap, const char **resolv)
+{
+	char vpn_text[512];
+	const char *vpn_resolv = NULL;
+	long long net_id = 0;
+	struct pc_features f;
+	const char *error = read_resolv(q, "dns", out, cap, resolv);
+	if (error || !json_find(q->j, "vpn_net_id"))
+		return error;
+	if (json_int(q->j, "vpn_net_id", &net_id) || net_id < 0 || net_id > VPN_NET_ID_MAX)
+		return fail(q, "bad_request", "vpn_net_id is a network id, 0 for none");
+	error = read_resolv(q, "vpn_dns", vpn_text, sizeof vpn_text, &vpn_resolv);
+	if (error)
+		return error;
+	read_user_features(q->s->env, q->user, &f);
+	long long applied = apply_network_policy(q->s->env, q->s->ops, q->user, &f, net_id);
+	if (applied && vpn_resolv) {
+		snprintf(out, cap, "%s", vpn_resolv);
+		*resolv = out;
+	}
 	return NULL;
 }
 
@@ -488,6 +515,29 @@ static const char *handle_start(struct request *q)
 		refresh_resolv(q, &c, resolv);
 	start_user_session(q, &c, is_new);
 	send_state(q, "running");
+	return NULL;
+}
+
+/* The network changed while containers run: the policy follows the VPN and every running container gets the
+ * name servers of the network it now uses. */
+static const char *handle_network(struct request *q)
+{
+	char text[512];
+	const char *resolv = NULL;
+	struct container list[CONTAINERS_MAX];
+	const char *error = build_resolv(q, text, sizeof text, &resolv);
+	if (error)
+		return error;
+	int n = list_containers(&q->st, q->user, list, CONTAINERS_MAX);
+	for (int i = 0; i < n; i++)
+		if (find_running_init(q, list[i].name) > 0)
+			refresh_resolv(q, &list[i], resolv);
+	struct net_state st;
+	read_net_state(q->s->env, q->user, &st);
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key_int(&w, "vpn_net_id", st.applied_net_id);
+	send_reply(q, &w, -1);
 	return NULL;
 }
 
@@ -1355,6 +1405,8 @@ static const char *handle_features(struct request *q)
 		if (save_features(path, &f))
 			return "io";
 		sync_running_devices(q, &f);
+		if (json_find(q->j, "vpn"))
+			apply_network_policy(q->s->env, q->s->ops, q->user, &f, -1);
 	}
 	struct jw w;
 	begin_reply(q, &w);
@@ -1372,7 +1424,7 @@ static const struct {
 	{ "version", handle_version }, { "list", handle_list },	    { "create", handle_create }, { "start", handle_start },
 	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
-	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features },
+	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
 };

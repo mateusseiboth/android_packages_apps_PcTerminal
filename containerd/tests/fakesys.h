@@ -167,7 +167,7 @@ static inline int fake_android_shell(const struct sys_env *env, unsigned user, i
 }
 
 static const struct sys_ops fake_ops = { fake_start_init, fake_exec_in, fake_send_signal, fake_chown_at,
-					 fake_set_window_size, fake_sleep_ms, fake_android_shell, fake_sync_media, fake_sync_nodes };
+					 fake_set_window_size, fake_sleep_ms, fake_android_shell, fake_sync_media, fake_sync_nodes, NULL };
 
 static inline void fake_setup(void)
 {
