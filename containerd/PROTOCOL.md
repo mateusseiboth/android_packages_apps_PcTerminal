@@ -196,8 +196,8 @@ not valid; nothing is stored), `io`.
 
 ### `features`
 
-`{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow"}` ->
-`{"id":30,"ok":true,"gamepads":true,"kvm":true,"vpn":"follow","kvm_available":true,"gamepad_nodes":2}`
+`{"id":30,"cmd":"features","gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false}` ->
+`{"id":30,"ok":true,"gamepads":true,"kvm":true,"vpn":"follow","screen_reader":false,"kvm_available":true,"gamepad_nodes":2}`
 
 The switches of the caller's containers (README, "Gamepads, KVM and the VPN"), all on by default. Every member of
 the request is optional: without any, the reply only reads them. `gamepads` shows the host's game controllers
@@ -205,7 +205,9 @@ the request is optional: without any, the reply only reads them. `gamepads` show
 running container, and `kvm` shows `/dev/kvm`, each as an id-mapped clone owned by the container's user. They are
 kept in `/data/linux/<userId>/features.json` (root's, 0600); the request applies them to the running containers
 at once, `start` and the watcher do it for the others, and a controller that is unplugged or plugged in follows
-within a moment. `vpn` is `follow` or `bypass` (see `network`). `kvm_available` is whether the host has
+within a moment. `vpn` is `follow` or `bypass` (see `network`). `screen_reader` (off by default, unlike the others) starts Orca with
+each container's session, from the next start or exec of the container on (PcWayland's `a11y` bridge service gives
+it its keys). `kvm_available` is whether the host has
 `/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. Errors: `bad_request`, `io`.
 
 ### `export`

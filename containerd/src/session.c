@@ -16,6 +16,7 @@
 #include "ids.h"
 #include "inroot.h"
 #include "settings.h"
+#include "switches.h"
 
 #define NEEDS_MAX 3
 #define RUNS_AS_MAX 4
@@ -165,6 +166,20 @@ static void build_notifications(struct command *c, program_paths paths) { add_ar
  * picker, screenshots, printing, inhibit and Android's look through the compositor's bridge. */
 static void build_portal(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
+/* ---- the screen reader ------------------------------------------------------------------------ */
+
+/* Orca, when the person asked for a screen reader with the session (features, PROTOCOL.md). It gets its keys from
+ * PcWayland's org.freedesktop.a11y.KeyboardMonitor (x11/pc-a11y, started by D-Bus when Orca asks for it). */
+static void build_screen_reader(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+
+static int is_screen_reader_off(const struct session_target *t)
+{
+	struct pc_features f;
+	unsigned user = (t->id_base - HOST_ID_START) / AID_USER_OFFSET;
+	read_user_features(t->env, user, &f);
+	return !f.screen_reader;
+}
+
 /* ---- PipeWire's Android sink ---------------------------------------------------------------- */
 
 /* Started by PipeWire itself once its socket listens: no systemd orders them here. */
@@ -280,6 +295,7 @@ static const struct piece PIECES[] = {
 	{ "tray", { "pc-tray" }, { { { "pc-tray" }, build_tray, 1 } }, NULL, 0, NULL },
 	{ "notifications", { "pc-notifications" }, { { { "pc-notifications" }, build_notifications, 1 } }, NULL, 0, NULL },
 	{ "portal", { "pc-portal" }, { { { "pc-portal" }, build_portal, 1 } }, NULL, 0, NULL },
+	{ "screen-reader", { "orca" }, { { { "orca" }, build_screen_reader, 0 } }, NULL, 0, is_screen_reader_off },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
 	{ "x11",
 	  { "xwayland-satellite" },

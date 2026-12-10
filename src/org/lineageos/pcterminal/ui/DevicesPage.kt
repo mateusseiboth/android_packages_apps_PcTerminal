@@ -113,6 +113,7 @@ private fun FeaturesCard(features: Features, viewModel: TerminalViewModel) {
             FeatureRow(R.string.feature_kvm, features.isKvm, features.isKvmAvailable) { viewModel.setFeatures(FeaturesUpdate(isKvm = it)) }
             if (!features.isKvmAvailable) Subtitle(stringResource(R.string.feature_kvm_missing))
             FeatureRow(R.string.feature_vpn, features.isVpnFollowed, true) { viewModel.setFeatures(FeaturesUpdate(isVpnFollowed = it)) }
+            FeatureRow(R.string.feature_screen_reader, features.isScreenReader, true) { viewModel.setFeatures(FeaturesUpdate(isScreenReader = it)) }
         }
     }
 }

@@ -63,12 +63,13 @@ data class Features(
     val isGamepads: Boolean,
     val isKvm: Boolean,
     val isVpnFollowed: Boolean,
+    val isScreenReader: Boolean,
     val isKvmAvailable: Boolean,
     val gamepadNodes: Int,
 )
 
 /** A change of the switches: only the members that are not null are sent. */
-data class FeaturesUpdate(val isGamepads: Boolean? = null, val isKvm: Boolean? = null, val isVpnFollowed: Boolean? = null)
+data class FeaturesUpdate(val isGamepads: Boolean? = null, val isKvm: Boolean? = null, val isVpnFollowed: Boolean? = null, val isScreenReader: Boolean? = null)
 
 /** A shell on a pty: its pid inside the container and the pty master. */
 data class Shell<F>(val pid: Long, val pty: F)
