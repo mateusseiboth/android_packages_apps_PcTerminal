@@ -2,7 +2,7 @@
  * What the person switched on for the containers of one Android user (README, "Gamepads, KVM and the VPN"): the
  * host's game controllers, /dev/kvm, and whether the containers' traffic follows Android's VPN. The Terminal app
  * sends them with "features" (PROTOCOL.md); the daemon keeps them in <data_root>/<user>/features.json and the
- * watcher reads the file at every sync. Every member defaults to on.
+ * watcher reads the file at every sync. Every member defaults to on but the screen reader.
  */
 #pragma once
 #include "json.h"
@@ -14,6 +14,7 @@ struct pc_features {
 	int gamepads;   /* the host's game controllers (evdev and joystick nodes) in running containers */
 	int kvm;        /* /dev/kvm when the host has it */
 	int vpn_follow; /* the containers' traffic goes through Android's active VPN; 0 bypasses it */
+	int screen_reader; /* Orca starts with every container's session; off by default, the one switch that is */
 };
 
 void init_features(struct pc_features *f);

@@ -45,12 +45,14 @@ class ContainerClient<F>(private val transport: Transport<F>) {
             update.isGamepads?.let { "gamepads" to it },
             update.isKvm?.let { "kvm" to it },
             update.isVpnFollowed?.let { "vpn" to if (it) "follow" else "bypass" },
+            update.isScreenReader?.let { "screen_reader" to it },
         ).toMap()
         return request(mapOf("cmd" to "features") + members) { reply ->
             Features(
                 reply["gamepads"] != false,
                 reply["kvm"] != false,
                 reply["vpn"] != "bypass",
+                reply["screen_reader"] == true,
                 reply["kvm_available"] == true,
                 reply.long("gamepad_nodes")?.toInt() ?: 0,
             )

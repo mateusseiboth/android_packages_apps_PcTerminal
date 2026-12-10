@@ -370,7 +370,7 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
 
 ### Gamepads, KVM and the VPN
 
-Three switches per Android user, all on by default, kept in `/data/linux/<userId>/features.json` and set with the
+Three switches per Android user, all on by default, and a fourth, off, for the screen reader, kept in `/data/linux/<userId>/features.json` and set with the
 daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
 
 - **Game controllers.** The input devices of the host that have a button from `BTN_JOYSTICK` to the end of
@@ -386,6 +386,10 @@ daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
   QEMU, libvirt's session mode, the Android emulator and Waydroid-like tools open it without a `kvm` group. The host
   node's mode is kept (`ueventd.rc` decides it).
 - **VPN.** See "Network and VPN".
+- **Screen reader.** Off by default. When on, every container's session starts Orca (a `screen-reader` piece of
+  `session.c`, from the next start or exec; the container needs `orca`, which brings the AT-SPI bus). Orca gets its keys
+  from `org.freedesktop.a11y.KeyboardMonitor`, which PcWayland serves in each container (`x11/pc-a11y`, started by
+  D-Bus), and TalkBack stays quiet over that container's windows (PcWayland's README, "Screen readers").
 
 ### Network and VPN
 

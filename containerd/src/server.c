@@ -1554,6 +1554,7 @@ static void write_features(struct jw *w, const struct sys_env *env, const struct
 	struct node_set pads;
 	jw_key_bool(w, "gamepads", f->gamepads);
 	jw_key_bool(w, "kvm", f->kvm);
+	jw_key_bool(w, "screen_reader", f->screen_reader);
 	jw_key_string(w, "vpn", f->vpn_follow ? "follow" : "bypass");
 	jw_key_bool(w, "kvm_available", has_host_kvm(env));
 	jw_key_int(w, "gamepad_nodes", list_gamepad_nodes(env, &pads));
@@ -1573,7 +1574,7 @@ static void sync_running_devices(const struct request *q, const struct pc_featur
 
 static int has_feature_members(const struct json *j)
 {
-	return json_find(j, "gamepads") || json_find(j, "kvm") || json_find(j, "vpn");
+	return json_find(j, "gamepads") || json_find(j, "kvm") || json_find(j, "vpn") || json_find(j, "screen_reader");
 }
 
 static const char *handle_features(struct request *q)
@@ -1584,7 +1585,7 @@ static const char *handle_features(struct request *q)
 	read_features(path, &f);
 	if (has_feature_members(q->j)) {
 		if (merge_features(&f, q->j))
-			return fail(q, "bad_request", "gamepads and kvm are true or false, vpn is follow or bypass");
+			return fail(q, "bad_request", "gamepads, kvm and screen_reader are true or false, vpn is follow or bypass");
 		snprintf(path, sizeof path, "%s/%u", q->s->env->data_root, q->user);
 		if (make_dirs(path, 0711))
 			return "io";

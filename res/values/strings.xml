@@ -98,4 +98,5 @@
     <string name="feature_kvm">KVM for emulators and virtual machines</string>
     <string name="feature_kvm_missing">This PC has no KVM.</string>
     <string name="feature_vpn">Containers use the VPN</string>
+    <string name="feature_screen_reader">Start Orca with each container</string>
 </resources>
