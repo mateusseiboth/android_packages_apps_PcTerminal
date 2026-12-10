@@ -31,7 +31,8 @@ allow pc_containerd self:capability { chown fowner };
 # device node's mount, of the input devices' event and joystick nodes and of the KVM device, and the sysfs
 # folders that say which input devices are game controllers. The uevents of the input subsystem wake the watcher.
 allow pc_containerd { input_device kvm_device }:dir { search getattr };
-allow pc_containerd { input_device kvm_device }:chr_file getattr;
+# /dev/kvm is crosvm's alone (crosvm.te neverallow): its getattr runs while SELinux is permissive.
+allow pc_containerd input_device:chr_file getattr;
 
 # TODO enforcing. What the service does that AOSP's neverallows forbid to a coredomain or that needs new
 # rules (README, "SELinux"):
