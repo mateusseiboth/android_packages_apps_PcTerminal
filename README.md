@@ -371,7 +371,7 @@ lists both (`usb_list`, `disk_list`, PROTOCOL.md) and starts a stopped container
 ### Gamepads, KVM and the VPN
 
 Three switches per Android user, all on by default, kept in `/data/linux/<userId>/features.json` and set with the
-daemon's `features` request (Terminal, Settings page; PROTOCOL.md).
+daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
 
 - **Game controllers.** The input devices of the host that have a button from `BTN_JOYSTICK` to the end of
   `BTN_GAMEPAD` (read from `/sys/class/input/inputN/capabilities/key`; keyboards, mice and touch screens have
@@ -587,6 +587,10 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
   drivers do); sharing a device ends at unplug, a new address is a new sharing; a drive comes back to Android when
   the person gives it back or the container stops, within about 3 s while the app's service runs (Android may
   stop it; opening Terminal starts it again).
+- **Game controllers and KVM** are written against the kernel's sources and not run on a device: the clone of an
+  input node, SDL and Steam finding the controller without udev's database (they read the node and sysfs), a Bluetooth
+  or USB controller appearing as `/dev/input/eventN` with the `input` uevent, and that the host has `/dev/kvm`
+  (the kernel config and `ueventd.rc` are the device tree's).
 - **Window buttons** are written at every start only when missing; a GTK app started before the container's
   first start after this change shows the old layout until restarted.
 - **Name servers** are written at start and again by `network` whenever the VPN or the default network changes
