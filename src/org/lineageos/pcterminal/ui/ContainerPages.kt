@@ -1,5 +1,7 @@
 package org.lineageos.pcterminal.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -29,7 +31,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import android.net.Uri
+import org.lineageos.pcterminal.BackupState
 import org.lineageos.pcterminal.R
 import org.lineageos.pcterminal.TerminalUi
 import org.lineageos.pcterminal.TerminalViewModel
@@ -112,28 +118,58 @@ fun PickerPage(ui: TerminalUi, viewModel: TerminalViewModel) {
 private sealed interface Dialog {
     data class Delete(val name: String) : Dialog
     data class Rename(val name: String) : Dialog
+    data class Restore(val source: Uri, val suggested: String) : Dialog
 }
 
 @Composable
 fun ManagePage(ui: TerminalUi, viewModel: TerminalViewModel) {
     var dialog by remember { mutableStateOf<Dialog?>(null) }
+    var exporting by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
+        val name = exporting
+        exporting = null
+        if (uri != null && name != null) viewModel.exportContainer(name, uri)
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { dialog = Dialog.Restore(it, suggestRestoreName(it)) }
+    }
     ErrorBanner(ui.error, viewModel::onErrorShown)
     Page {
         item { Text(stringResource(R.string.manage_title), style = MaterialTheme.typography.headlineSmall) }
         if (ui.containers.isEmpty()) item { Text(stringResource(R.string.manage_empty)) }
         items(ui.containers, key = { it.name }) { container ->
-            ManageCard(container, ui.usage[container.name], container.name in ui.busy, viewModel, onDialog = { dialog = it })
+            ManageCard(
+                container, ui.usage[container.name], container.name in ui.busy || ui.backup != null, viewModel, onDialog = { dialog = it },
+                onBackup = {
+                    exporting = container.name
+                    exportLauncher.launch(buildBackupFileName(container.name))
+                },
+            )
+        }
+        item {
+            OutlinedButton(onClick = { restoreLauncher.launch(arrayOf("*/*")) }, enabled = ui.backup == null) {
+                Text(stringResource(R.string.action_restore))
+            }
         }
     }
+    ui.backup?.let { BackupDialog(it, onCancel = viewModel::cancelBackup) }
     when (val d = dialog) {
         is Dialog.Delete -> DeleteDialog(d.name, onConfirm = { viewModel.delete(d.name) }, onDismiss = { dialog = null })
         is Dialog.Rename -> RenameDialog(d.name, ui, onConfirm = { viewModel.rename(d.name, it) }, onDismiss = { dialog = null })
+        is Dialog.Restore -> RestoreDialog(d, ui, onConfirm = { viewModel.importContainer(d.source, it) }, onDismiss = { dialog = null })
         null -> Unit
     }
 }
 
 @Composable
-private fun ManageCard(container: Container, usage: Usage?, isBusy: Boolean, viewModel: TerminalViewModel, onDialog: (Dialog) -> Unit) {
+private fun ManageCard(
+    container: Container,
+    usage: Usage?,
+    isBusy: Boolean,
+    viewModel: TerminalViewModel,
+    onDialog: (Dialog) -> Unit,
+    onBackup: () -> Unit,
+) {
     val isRunning = container.state == ContainerState.RUNNING
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -151,10 +187,61 @@ private fun ManageCard(container: Container, usage: Usage?, isBusy: Boolean, vie
                 OutlinedButton(onClick = { onDialog(Dialog.Rename(container.name)) }, enabled = !isBusy && !isRunning) {
                     Text(stringResource(R.string.action_rename))
                 }
+                OutlinedButton(onClick = onBackup, enabled = !isBusy && !isRunning) { Text(stringResource(R.string.action_backup)) }
                 OutlinedButton(onClick = { onDialog(Dialog.Delete(container.name)) }, enabled = !isBusy) { Text(stringResource(R.string.action_delete)) }
             }
         }
     }
+}
+
+private const val BACKUP_MIME = "application/zstd"
+private const val BACKUP_EXTENSION = ".tar.zst"
+private const val NAME_LENGTH_MAX = 31
+
+private fun buildBackupFileName(container: String) = container + "-" + SimpleDateFormat("yyyyMMdd", Locale.US).format(Date()) + BACKUP_EXTENSION
+
+/** A container name from the file's own: the date and the extension off, anything a name cannot hold made a hyphen. */
+private fun suggestRestoreName(uri: Uri): String {
+    val file = uri.lastPathSegment.orEmpty().substringAfterLast('/').removeSuffix(BACKUP_EXTENSION)
+    return file.replace(Regex("-\\d{8}$"), "").lowercase(Locale.ROOT).replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(NAME_LENGTH_MAX)
+}
+
+@Composable
+private fun BackupDialog(backup: BackupState, onCancel: () -> Unit) {
+    val title = if (backup.isExport) stringResource(R.string.backup_running_title, backup.container.orEmpty()) else stringResource(R.string.restore_running_title)
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text(title) },
+        text = { Text(stringResource(R.string.backup_progress, Formats.formatBytes(backup.bytes), backup.files.toInt())) },
+        confirmButton = { TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) } },
+    )
+}
+
+@Composable
+private fun RestoreDialog(dialog: Dialog.Restore, ui: TerminalUi, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(dialog.suggested) }
+    val problem = findNameProblem(text, ui.containers.map { it.name }.toSet())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.restore_title)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text(stringResource(R.string.install_name_label)) },
+                isError = problem != null,
+                supportingText = { problem?.let { Text(stringResource(it)) } },
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = problem == null, onClick = {
+                onConfirm(text)
+                onDismiss()
+            }) { Text(stringResource(R.string.action_restore)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }
 
 @Composable

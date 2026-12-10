@@ -162,6 +162,8 @@ static void serve_child(struct server *s, int listener, int fd, unsigned uid)
 	struct connection c = { .fd = fd, .uid = uid };
 	signal(SIGCHLD, SIG_DFL);
 	close(listener);
+	s->cancel_fd = fd;
+	s->has_cancel_fd = 1;
 	server_on_connect(s, uid);
 	serve_connection(s, &c);
 	_exit(0);

@@ -4,16 +4,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "accounts.h"
 #include "audio.h"
+#include "backup.h"
 #include "cgroup.h"
 #include "desktop.h"
 #include "devices.h"
@@ -31,6 +34,7 @@
 #include "settings.h"
 #include "store.h"
 #include "tar.h"
+#include "tar_write.h"
 #include "util.h"
 
 #define CONTAINERS_MAX 64
@@ -41,6 +45,7 @@
 #define KILL_WAIT_STEPS 20
 #define STEP_MS 100
 #define TERMINAL_MAX 1000
+#define BACKUP_ZSTD_LEVEL 3
 
 struct request {
 	struct server *s;
@@ -57,7 +62,7 @@ struct request {
 
 void server_init(struct server *s, const struct sys_env *env, const struct sys_ops *ops)
 {
-	*s = (struct server){ env, ops };
+	*s = (struct server){ .env = env, .ops = ops };
 }
 
 /* ---- replies ---------------------------------------------------------------------------- */
@@ -73,6 +78,7 @@ static const char *const DEFAULT_MESSAGES[][2] = {
 	{ "busy", "the device is in use" },		  { "share_failed", "the device could not be given to the container" },
 	{ "unsupported", "this system cannot share devices" },
 	{ "io", "the daemon could not finish" },
+	{ "cancelled", "the operation was cancelled" },
 };
 
 static const char *find_default_message(const char *code)
@@ -404,7 +410,7 @@ static const char *extract_rootfs(struct request *q, const struct container *c)
 	int root = open(rootfs, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (root < 0)
 		return "io";
-	struct tar_target t = { root, c->id_base, chown_entry, q, send_progress };
+	struct tar_target t = { .root_fd = root, .id_base = c->id_base, .chown_at = chown_entry, .ctx = q, .on_progress = send_progress };
 	const char *error = extract_tar(q->fd, &t, NULL);
 	if (!error && q->s->ops->chown_at(NULL, root, "", c->id_base, c->id_base))
 		error = "io";
@@ -1360,6 +1366,187 @@ static const char *handle_settings(struct request *q)
 	return NULL;
 }
 
+/* ---- backup and restore ------------------------------------------------------------------ */
+
+/* A long request ends when the client sends anything (a cancel line) or hangs up. */
+static int is_request_cancelled(void *ctx)
+{
+	const struct request *q = ctx;
+	char buf[256];
+	struct pollfd p = { q->s->cancel_fd, POLLIN, 0 };
+	if (!q->s->has_cancel_fd || poll(&p, 1, 0) <= 0)
+		return 0;
+	if (p.revents & (POLLHUP | POLLERR))
+		return 1;
+	return recv(p.fd, buf, sizeof buf, MSG_DONTWAIT) != -1 || (errno != EAGAIN && errno != EWOULDBLOCK);
+}
+
+struct backup_job {
+	struct request *q;
+	struct zstd_writer *zstd;
+};
+
+static int write_backup_chunk(void *ctx, const void *buf, size_t n) { return write_zstd(((struct backup_job *)ctx)->zstd, buf, n); }
+
+static void send_backup_progress(void *ctx, const struct tar_progress *p) { send_progress(((struct backup_job *)ctx)->q, p); }
+
+static int is_backup_cancelled(void *ctx) { return is_request_cancelled(((struct backup_job *)ctx)->q); }
+
+/* What import needs to rebuild the container: the first file of the archive (BACKUP_META_NAME). */
+static void build_backup_meta(const struct container *c, char *out, size_t cap)
+{
+	struct jw w;
+	jw_init(&w);
+	jw_begin_object(&w);
+	jw_key_int(&w, "format", 1);
+	jw_key_string(&w, "name", c->name);
+	jw_key_string(&w, "distro", c->distro);
+	jw_key_string(&w, "release", c->release);
+	jw_key_string(&w, "user", c->user);
+	jw_key_int(&w, "created", c->created);
+	jw_end_object(&w);
+	snprintf(out, cap, "%s", jw_line(&w));
+	jw_free(&w);
+}
+
+static const char *write_backup(struct request *q, const struct container *c, int root, unsigned long long *bytes, unsigned long long *files)
+{
+	char meta[1024];
+	struct tar_progress progress;
+	struct backup_job job = { q, open_zstd_writer(q->fd, BACKUP_ZSTD_LEVEL) };
+	if (!job.zstd)
+		return "io";
+	build_backup_meta(c, meta, sizeof meta);
+	struct tar_export x = { .root_fd = root, .id_base = c->id_base, .meta = meta, .write = write_backup_chunk,
+				.on_progress = send_backup_progress, .is_cancelled = is_backup_cancelled, .ctx = &job };
+	const char *error = write_tar(&x, &progress);
+	*files = progress.files;
+	return close_zstd_writer(job.zstd, bytes) && !error ? "io" : error;
+}
+
+/* The archive of a stopped container goes to the fd the app opened (a document the person chose). */
+static const char *handle_export(struct request *q)
+{
+	struct container c;
+	unsigned long long bytes = 0, files = 0;
+	const char *error = find_named(q, "name", &c);
+	if (error)
+		return error;
+	if (q->fd < 0)
+		return "no_fd";
+	if (find_running_init(q, c.name) > 0)
+		return "running";
+	int root = open_rootfs(q, &c);
+	if (root < 0)
+		return "io";
+	error = write_backup(q, &c, root, &bytes, &files);
+	close(root);
+	if (error)
+		return error;
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key_int(&w, "bytes", (long long)bytes);
+	jw_key_int(&w, "files", (long long)files);
+	send_reply(q, &w, -1);
+	return NULL;
+}
+
+/* The archive's own file ".pc-backup.json" says what the container was; it is read and taken out of the rootfs. */
+static const char *read_backup_meta(int root, struct container *c)
+{
+	char text[2048];
+	int fd = open_in_root(root, BACKUP_META_NAME, O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0);
+	ssize_t n = fd >= 0 ? read(fd, text, sizeof text - 1) : -1;
+	if (fd >= 0)
+		close(fd);
+	unlinkat(root, BACKUP_META_NAME, 0);
+	if (n <= 0)
+		return "bad_archive";
+	text[n] = 0;
+	struct json *j = json_parse(text);
+	const char *name = json_string(j, "name"), *distro = json_string(j, "distro"), *release = json_string(j, "release");
+	const char *user = json_string(j, "user");
+	long long created = 0;
+	int is_valid = j && is_valid_name(name) && is_label(distro) && is_label(release) && is_valid_user_name(user ? user : "");
+	if (is_valid) {
+		json_int(j, "created", &created);
+		snprintf(c->name, sizeof c->name, "%s", name);
+		snprintf(c->distro, sizeof c->distro, "%s", distro);
+		snprintf(c->release, sizeof c->release, "%s", release);
+		snprintf(c->user, sizeof c->user, "%s", user);
+		c->created = created;
+	}
+	json_free(j);
+	return is_valid ? NULL : "bad_archive";
+}
+
+/* The decompressed stream, extracted into a container of a temporary name. */
+static const char *extract_backup(struct request *q, struct container *tmp)
+{
+	char rootfs[PATH_MAX];
+	int decoder = 0;
+	int tar = open_zstd_reader(q->fd, &decoder);
+	if (tar < 0)
+		return "io";
+	build_container_path(&q->st, q->user, tmp->name, "rootfs", rootfs, sizeof rootfs);
+	int root = open(rootfs, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	const char *error = root < 0 ? "io" : NULL;
+	if (!error) {
+		struct tar_target t = { .root_fd = root, .id_base = tmp->id_base, .chown_at = chown_entry, .ctx = q,
+					.on_progress = send_progress, .is_cancelled = is_request_cancelled };
+		error = extract_tar(tar, &t, NULL);
+		error = error ? error : q->s->ops->chown_at(NULL, root, "", tmp->id_base, tmp->id_base) ? "io" : NULL;
+		error = error ? error : read_backup_meta(root, tmp);
+		close(root);
+	}
+	close(tar);
+	/* A stream that stopped at a block boundary reads as a short archive: the decoder says if it was whole. */
+	int is_decoded = !wait_zstd_reader(decoder);
+	return error ? error : is_decoded ? NULL : "bad_archive";
+}
+
+static const char *place_backup(struct request *q, struct container *c, const char *tmp, const char *name)
+{
+	struct container existing;
+	if (name)
+		snprintf(c->name, sizeof c->name, "%s", name);
+	if (!find_container(&q->st, q->user, c->name, &existing))
+		return "exists";
+	char saved[sizeof c->name];
+	snprintf(saved, sizeof saved, "%s", c->name);
+	snprintf(c->name, sizeof c->name, "%s", tmp);
+	if (save_container(&q->st, q->user, c))
+		return "io";
+	snprintf(c->name, sizeof c->name, "%s", saved);
+	return rename_container(&q->st, q->user, tmp, c->name) ? (errno == EEXIST ? "exists" : "io") : NULL;
+}
+
+/* A container made again from an archive of `export`; `name` (optional) replaces the archive's. */
+static const char *handle_import(struct request *q)
+{
+	struct container c = { .created = (long long)time(NULL), .id_base = find_host_id_base(q->user) }, existing;
+	char tmp[32];
+	const char *name = json_string(q->j, "name");
+	if (q->fd < 0)
+		return "no_fd";
+	if (json_find(q->j, "name") && !is_valid_name(name))
+		return "bad_name";
+	if (name && !find_container(&q->st, q->user, name, &existing))
+		return "exists";
+	snprintf(tmp, sizeof tmp, "import-%d", (int)getpid());
+	snprintf(c.name, sizeof c.name, "%s", tmp);
+	if (add_container_dirs(&q->st, q->user, tmp))
+		return errno == EEXIST ? "exists" : "io";
+	const char *error = extract_backup(q, &c);
+	error = error ? error : place_backup(q, &c, tmp, name);
+	if (error) {
+		remove_container(&q->st, q->user, tmp);
+		return error;
+	}
+	send_container(q, &c);
+	return NULL;
+}
+
 /* ---- features: controllers, KVM and the VPN ---------------------------------------------- */
 
 static void write_features(struct jw *w, const struct sys_env *env, const struct pc_features *f)
@@ -1425,6 +1612,7 @@ static const struct {
 	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
 	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
+	{ "export", handle_export }, { "import", handle_import },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
 };

@@ -422,6 +422,8 @@ const char *extract_tar(int fd, const struct tar_target *t, struct tar_progress 
 	unsigned char h[BLOCK];
 	*r.progress = (struct tar_progress){ 0 };
 	for (int blocks = 0;; blocks++) {
+		if (t->is_cancelled && t->is_cancelled(t->ctx))
+			return "cancelled";
 		int got = read_full(&r, h, BLOCK);
 		if (got)
 			return got > 0 && blocks ? NULL : "bad_archive";

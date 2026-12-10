@@ -2,6 +2,9 @@ package org.lineageos.pcterminal
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.os.UserManager
 import android.system.Os
 import androidx.lifecycle.AndroidViewModel
@@ -23,6 +26,8 @@ import org.lineageos.pcterminal.core.CpuReading
 import org.lineageos.pcterminal.core.DaemonResult
 import org.lineageos.pcterminal.core.DistroGroup
 import org.lineageos.pcterminal.core.DistroImage
+import org.lineageos.pcterminal.core.Features
+import org.lineageos.pcterminal.core.FeaturesUpdate
 import org.lineageos.pcterminal.core.Formats
 import org.lineageos.pcterminal.core.ImageIndex
 import org.lineageos.pcterminal.core.Names
@@ -44,6 +49,9 @@ sealed interface InstallState {
     data class Failed(val failure: InstallFailure) : InstallState
 }
 
+/** An export or an import running (README, "Backup and restore"); [bytes] and [files] are what it has done. */
+data class BackupState(val container: String?, val isExport: Boolean, val bytes: Long = 0, val files: Long = 0)
+
 /** What the resources line of a running container shows. */
 data class Usage(val memoryBytes: Long?, val cpuPercent: Double?, val pids: Long?, val diskBytes: Long?)
 
@@ -60,6 +68,8 @@ data class TerminalUi(
     val canOpenAndroidShell: Boolean = false,
     val usbDevices: List<UsbDevice> = emptyList(),
     val usbDisks: List<UsbDisk> = emptyList(),
+    val features: Features? = null,
+    val backup: BackupState? = null,
 )
 
 /** The tab of the Android shell: no container can have this name (they are lower case). */
@@ -79,6 +89,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     private var devicesJob: Job? = null
     private val handoff = DiskHandoff.of(application)
     private val cpuReadings = mutableMapOf<String, CpuReading>()
+    private var backupClient: ContainerClient<FileDescriptor>? = null
 
     val userName: String = Names.buildUserName(application.getSystemService(UserManager::class.java)?.userName.orEmpty())
 
@@ -319,7 +330,62 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     private fun readDevices() {
         val devices = DaemonConnection.withClient { it.usbDevices() }.valueOrNull()
         val disks = DaemonConnection.withClient { it.usbDisks() }.valueOrNull()
-        state.update { it.copy(usbDevices = devices ?: it.usbDevices, usbDisks = disks ?: it.usbDisks) }
+        val features = DaemonConnection.withClient { it.features() }.valueOrNull()
+        state.update { it.copy(usbDevices = devices ?: it.usbDevices, usbDisks = disks ?: it.usbDisks, features = features ?: it.features) }
+    }
+
+    /** One switch of the Devices page (README, "Gamepads, KVM and the VPN"); the network follows the VPN switch at once. */
+    fun setFeatures(update: FeaturesUpdate) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = DaemonConnection.withClient { it.features(update) }
+            result.valueOrNull()?.let { features -> state.update { it.copy(features = features) } }
+            if (update.isVpnFollowed != null) {
+                DaemonConnection.withClient { it.network(findDnsServers(getApplication()), findVpnNetwork(getApplication())) }
+            }
+        }
+    }
+
+    // ---- backup and restore --------------------------------------------------------------
+
+    /** The stopped container into the document [target] the person made (a folder of their choice). */
+    fun exportContainer(name: String, target: Uri) = runBackup(BackupState(name, isExport = true), target) { client, fd, onProgress ->
+        client.exportContainer(name, fd, onProgress)
+    }
+
+    /** A container from the archive [source], named [name]. */
+    fun importContainer(source: Uri, name: String) = runBackup(BackupState(name, isExport = false), source) { client, fd, onProgress ->
+        client.importContainer(fd, name, onProgress)
+    }
+
+    fun cancelBackup() {
+        backupClient?.cancel()
+    }
+
+    private fun <T> runBackup(
+        start: BackupState,
+        uri: Uri,
+        action: (ContainerClient<FileDescriptor>, FileDescriptor, (Long, Long) -> Unit) -> DaemonResult<T>,
+    ) {
+        if (state.value.backup != null) return
+        state.update { it.copy(backup = start) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val mode = if (start.isExport) "w" else "r"
+            val file = runCatching { getApplication<Application>().contentResolver.openFileDescriptor(uri, mode) }.getOrNull()
+            val result = file?.use { opened -> runBackupAction(opened, action) }
+            val failure = (result as? DaemonResult.Failed<*>)?.error ?: if (file == null) ContainerError.IO else null
+            if (failure != null && start.isExport) runCatching { DocumentsContract.deleteDocument(getApplication<Application>().contentResolver, uri) }
+            backupClient = null
+            state.update { it.copy(backup = null, error = failure?.takeIf { e -> e != ContainerError.CANCELLED }) }
+            reloadContainers()
+        }
+    }
+
+    private fun <T> runBackupAction(
+        file: ParcelFileDescriptor,
+        action: (ContainerClient<FileDescriptor>, FileDescriptor, (Long, Long) -> Unit) -> DaemonResult<T>,
+    ): DaemonResult<T> = DaemonConnection.withClient { client ->
+        backupClient = client
+        action(client, file.fileDescriptor) { bytes, files -> state.update { it.copy(backup = it.backup?.copy(bytes = bytes, files = files)) } }
     }
 
     fun shareUsbDevice(container: String, device: UsbDevice) =

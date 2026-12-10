@@ -86,4 +86,16 @@
     <string name="error_busy">Ainda em uso. Desmonte a unidade no contêiner, ou feche o que a usa, e tente de novo.</string>
     <string name="error_share">Não foi possível compartilhar o dispositivo. Tente de novo.</string>
     <string name="error_unmount">O Android não conseguiu soltar a unidade. Feche os apps que a usam e tente de novo.</string>
+    <string name="action_backup">Fazer backup</string>
+    <string name="action_restore">Restaurar um backup</string>
+    <string name="backup_running_title">Fazendo backup de %1$s</string>
+    <string name="restore_running_title">Restaurando um backup</string>
+    <string name="backup_progress">%1$s e %2$d arquivos até agora.</string>
+    <string name="restore_title">Nome do contêiner restaurado</string>
+    <string name="error_bad_archive">Este arquivo não é um backup de contêiner.</string>
+    <string name="features_heading">Recursos do Linux</string>
+    <string name="feature_gamepads">Controles de jogo nos contêineres</string>
+    <string name="feature_kvm">KVM para emuladores e máquinas virtuais</string>
+    <string name="feature_kvm_missing">Este PC não tem KVM.</string>
+    <string name="feature_vpn">Contêineres usam a VPN</string>
 </resources>

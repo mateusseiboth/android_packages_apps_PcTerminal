@@ -8,6 +8,8 @@ cc_binary {
     name: "pc-containerd",
     system_ext_specific: true,
     srcs: ["src/*.c"],
+    // Backup and restore of a container: the archive is zstd (backup.c).
+    shared_libs: ["libzstd"],
     c_std: "gnu11",
     cflags: [
         "-Wall",
