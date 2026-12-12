@@ -386,6 +386,10 @@ daemon's `features` request (the Devices page of Terminal; PROTOCOL.md).
   QEMU, libvirt's session mode, the Android emulator and Waydroid-like tools open it without a `kvm` group. The host
   node's mode is kept (`ueventd.rc` decides it).
 - **VPN.** See "Network and VPN".
+- **Terminal and TalkBack/BackTalk.** The terminal view exposes the screen as text with the cursor as the selection
+  (`ui/Accessibility.kt`, `ScreenText`), and speaks changes itself (`ScreenAnnouncer`): typed or erased characters at
+  once, the character the cursor passes over, and new output lines once the output pauses 150 ms (at most 40 lines,
+  only lines that changed). Nothing is computed while no accessibility service is on.
 - **Screen reader.** Off by default. When on, every container's session starts Orca (a `screen-reader` piece of
   `session.c`, from the next start or exec; the container needs `orca`, which brings the AT-SPI bus). Orca gets its keys
   from `org.freedesktop.a11y.KeyboardMonitor`, which PcWayland serves in each container (`x11/pc-a11y`, started by

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Terminal</string>
+    <string name="terminal_view_label">Terminal</string>
+    <string name="terminal_space">espaço</string>
 
     <string name="action_open">Abrir terminal</string>
     <string name="action_open_root">Abrir como root</string>
