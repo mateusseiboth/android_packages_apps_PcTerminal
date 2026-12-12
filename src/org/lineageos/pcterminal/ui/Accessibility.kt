@@ -29,16 +29,19 @@ import org.lineageos.pcterminal.core.terminal.ScreenText
 /** How long the output must stay quiet before the new lines are read out. */
 private const val OUTPUT_QUIET_MS = 150L
 
-/** True while a screen reader (TalkBack, BackTalk) or another accessibility service is on. */
+/**
+ * True while a screen reader (TalkBack, BackTalk) is on. Touch exploration, not "any service": a key mapper or
+ * another accessibility service that reads nothing aloud must not make the terminal diff every screen.
+ */
 @Composable
 fun rememberIsAccessibilityEnabled(): Boolean {
     val manager = LocalContext.current.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
-    var enabled by remember(manager) { mutableStateOf(manager.isEnabled) }
+    var enabled by remember(manager) { mutableStateOf(manager.isTouchExplorationEnabled) }
     DisposableEffect(manager) {
-        val listener = AccessibilityManager.AccessibilityStateChangeListener { enabled = it }
-        manager.addAccessibilityStateChangeListener(listener)
-        enabled = manager.isEnabled
-        onDispose { manager.removeAccessibilityStateChangeListener(listener) }
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { enabled = it }
+        manager.addTouchExplorationStateChangeListener(listener)
+        enabled = manager.isTouchExplorationEnabled
+        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
     }
     return enabled
 }
@@ -61,7 +64,7 @@ fun Modifier.terminalSemantics(tab: TerminalTab, version: Long, scrollOffset: In
 
 /**
  * Says what the person types as they type it, and the new output once it pauses. Nothing is computed while no
- * accessibility service is on.
+ * screen reader is on.
  */
 @Composable
 fun TerminalAnnouncements(tab: TerminalTab, version: Long, enabled: Boolean) {
