@@ -111,8 +111,10 @@ fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shor
     }
     val keyboard = remember(tab) { SoftKeyboard() }
     LaunchedEffect(tab) { focus.requestFocus() }
+    val isReaderOn = rememberIsAccessibilityEnabled()
+    TerminalAnnouncements(tab, version, isReaderOn)
     Box(modifier.fillMaxSize()) {
-        TerminalCanvas(tab, state, version, paint, metrics, palette, focus, keys, keyboard, mouse, onSize)
+        TerminalCanvas(tab, state, version, isReaderOn, paint, metrics, palette, focus, keys, keyboard, mouse, onSize)
         TerminalScrollbar(state, version, Modifier.align(Alignment.CenterEnd))
         TerminalMenu(state, onClose = { focus.requestFocus() })
     }
@@ -123,6 +125,7 @@ private fun TerminalCanvas(
     tab: TerminalTab,
     state: TerminalViewState,
     version: Long,
+    isReaderOn: Boolean,
     paint: Paint,
     metrics: CellMetrics,
     palette: Palette,
@@ -135,6 +138,7 @@ private fun TerminalCanvas(
     Canvas(
         Modifier
             .fillMaxSize()
+            .then(if (isReaderOn) Modifier.terminalSemantics(tab, version, state.scrollOffset) else Modifier)
             .onSizeChanged { size ->
                 val rows = (size.height / metrics.height).toInt().coerceAtLeast(1)
                 val cols = (size.width / metrics.width).toInt().coerceAtLeast(1)
