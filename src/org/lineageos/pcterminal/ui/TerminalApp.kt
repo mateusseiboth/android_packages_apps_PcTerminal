@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -68,6 +69,9 @@ private fun Loading() {
 @Composable
 private fun TopBar(ui: TerminalUi, viewModel: TerminalViewModel) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (ui.page in BACK_PAGES) {
+            IconButton(onClick = viewModel::onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back)) }
+        }
         Box(Modifier.weight(1f)) {
             if (ui.tabs.items.isNotEmpty()) TabStrip(ui, viewModel)
         }
