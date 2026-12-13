@@ -6,6 +6,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <poll.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <limits.h>
@@ -1027,6 +1028,33 @@ static int linux_send_signal(int pid, int sig)
 	return kill(pid, sig);
 }
 
+/* pidfd_open and pidfd_send_signal by number: older C libraries have no wrappers. */
+#ifndef __NR_pidfd_send_signal
+#define __NR_pidfd_send_signal 424
+#endif
+#ifndef __NR_pidfd_open
+#define __NR_pidfd_open 434
+#endif
+
+static int linux_open_process(int pid)
+{
+	if (pid <= 1)
+		return errno = EINVAL, -1;
+	return (int)syscall(__NR_pidfd_open, pid, 0);
+}
+
+static int linux_signal_process(int handle, int sig)
+{
+	return (int)syscall(__NR_pidfd_send_signal, handle, sig, NULL, 0);
+}
+
+/* A pidfd becomes readable when its process ends. */
+static int linux_wait_process(int handle, int ms)
+{
+	struct pollfd p = { .fd = handle, .events = POLLIN };
+	return poll(&p, 1, ms) > 0;
+}
+
 static int linux_chown_at(void *ctx, int dirfd, const char *name, unsigned uid, unsigned gid)
 {
 	(void)ctx;
@@ -1064,7 +1092,7 @@ const struct sys_ops *linux_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, linux_chown_at,
 					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media, linux_sync_nodes,
-					    linux_sync_vpn };
+					    linux_sync_vpn, linux_open_process, linux_signal_process, linux_wait_process };
 	return &ops;
 }
 
@@ -1072,6 +1100,6 @@ const struct sys_ops *linux_rootless_sys_ops(void)
 {
 	static const struct sys_ops ops = { linux_start_init, linux_exec_in, linux_send_signal, keep_owner,
 					    linux_set_window_size, linux_sleep_ms, linux_android_shell, linux_sync_media, linux_sync_nodes,
-					    NULL };
+					    NULL, linux_open_process, linux_signal_process, linux_wait_process };
 	return &ops;
 }

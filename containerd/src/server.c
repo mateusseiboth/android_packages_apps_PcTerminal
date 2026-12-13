@@ -797,7 +797,8 @@ static int is_x11_bridge(const struct request *q, long long pid)
 	return !read_text_file(path, comm, sizeof comm) && (!strncmp(comm, "xwayland-satell", 15) || !strncmp(comm, "Xwayland", 8));
 }
 
-/* A process of one of the caller's containers (host pid), told by its cgroup. */
+/* A process of one of the caller's containers (host pid), told by its cgroup. The caller's user is the peer's uid
+ * from SO_PEERCRED (q->user), never a field of the request. */
 static int is_process_of_user(const struct request *q, long long pid)
 {
 	char path[PATH_MAX], text[4096], prefix[48];
@@ -806,29 +807,44 @@ static int is_process_of_user(const struct request *q, long long pid)
 	return !read_text_file(path, text, sizeof text) && strstr(text, prefix);
 }
 
-/* Ends the app of a Linux window that does not answer a close: SIGTERM, SIGKILL after a short grace. The
- * Wayland socket's pid is the host's, so the Wayland compositor asks here, where container uids and a hidden
- * /proc do not matter. The X11 bridge is never ended: the reply says "x11" and the caller finds the X11 app. */
+/* SIGTERM, and SIGKILL when the process is still there after the grace, through the handle: the pid is not looked
+ * up again, so a pid reused meanwhile is never signaled. */
+static void end_process(const struct request *q, int handle)
+{
+	const struct sys_ops *ops = q->s->ops;
+	ops->signal_process(handle, SIGTERM);
+	if (!ops->wait_process(handle, TERM_WAIT_STEPS * STEP_MS))
+		ops->signal_process(handle, SIGKILL);
+}
+
+/* Ends the app of a Linux window that does not answer a close. The Wayland socket's pid is the host's, so the
+ * Wayland compositor asks here, where container uids and a hidden /proc do not matter. The handle is opened
+ * first and the process still has to be alive after the checks of its cgroup and name, so the checks were of the
+ * process the handle refers to. The X11 bridge is never ended: the reply says "x11" and the caller finds the X11
+ * app itself. */
 static const char *handle_kill(struct request *q)
 {
 	long long pid = 0;
-	if (json_int(q->j, "pid", &pid) || pid <= 1)
+	if (json_int(q->j, "pid", &pid) || pid <= 1 || pid > INT_MAX)
 		return fail(q, "bad_request", "the request needs a pid");
-	if (!is_process_of_user(q, pid))
+	int handle = q->s->ops->open_process((int)pid);
+	if (handle < 0)
+		return fail(q, "not_found", "no such process");
+	int is_ours = is_process_of_user(q, pid);
+	int is_bridge = is_ours && is_x11_bridge(q, pid);
+	int is_alive = !q->s->ops->signal_process(handle, 0);
+	if (!is_ours || !is_alive) {
+		close(handle);
 		return fail(q, "not_found", "not a process of your containers");
-	struct jw w;
-	if (is_x11_bridge(q, pid)) {
-		begin_reply(q, &w);
-		jw_key_bool(&w, "x11", 1);
-		send_reply(q, &w, -1);
-		return NULL;
 	}
-	q->s->ops->send_signal((int)pid, SIGTERM);
-	for (int i = 0; i < TERM_WAIT_STEPS && !q->s->ops->send_signal((int)pid, 0); i++)
-		q->s->ops->sleep_ms(STEP_MS);
-	if (!q->s->ops->send_signal((int)pid, 0))
-		q->s->ops->send_signal((int)pid, SIGKILL);
-	send_ok(q);
+	struct jw w;
+	begin_reply(q, &w);
+	if (is_bridge)
+		jw_key_bool(&w, "x11", 1);
+	else
+		end_process(q, handle);
+	close(handle);
+	send_reply(q, &w, -1);
 	return NULL;
 }
 

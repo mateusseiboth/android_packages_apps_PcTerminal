@@ -176,8 +176,9 @@ says why, e.g. `No such file or directory`).
 
 Ends the app of a Linux window that does not answer a close. `pid` is the process's pid on the host (what the
 Wayland socket's `SO_PEERCRED` gives). It must be a process of the caller's containers (its cgroup is
-`pc-containers/u<user>-<name>`). The daemon sends SIGTERM, waits up to 2 s, then SIGKILL, and replies when the
-process is gone or killed. When the process is the X11 bridge (`xwayland-satellite` or `Xwayland`, which serve every
+`pc-containers/u<user>-<name>`). The caller's user is the peer's uid / 100000 (`SO_PEERCRED`), never a field of the request. The daemon opens a
+pidfd first, reads the cgroup and name, checks the process is still alive, then signals only through the pidfd (so a
+reused pid is never hit): SIGTERM, up to 2 s, then SIGKILL, and replies when the process is gone or killed. When the process is the X11 bridge (`xwayland-satellite` or `Xwayland`, which serve every
 X11 window of the container) nothing is sent and the reply is `{"id":8,"ok":true,"x11":true}`: the caller finds the
 X11 app itself and ends it with `exec`.
 
