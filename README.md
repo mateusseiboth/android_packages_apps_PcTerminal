@@ -110,6 +110,7 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | --- | --- | --- |
 | system bus (as root) | `/run/pc-x11/bin/pc-system-bus --config-file=/run/pc-x11/share/dbus-1/system.conf --nopidfile --nofork`, on `/run/dbus/system_bus_socket` | nothing: the X11 bundle |
 | Flatpak's system repository (as root, once) | `flatpak remotes --system` while `/var/lib/flatpak/repo` is missing | `flatpak` |
+| Flathub for the user (once) | `flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`, until the user's installation has a remote | `flatpak`, network |
 | session bus | `dbus-daemon --session --address=unix:path=/run/user/1000/bus --nofork` | `dbus-daemon` / `dbus-daemon` / `dbus` |
 | session bus, else | `/run/pc-x11/bin/dbus-daemon --config-file=/run/pc-x11/share/dbus-1/session.conf --address=unix:path=/run/user/1000/bus --nofork` | nothing: the X11 bundle |
 | system tray | `/run/pc-x11/bin/pc-tray`, which shows the apps' tray icons in Android's status bar | nothing: the X11 bundle |
@@ -165,9 +166,13 @@ Host trials (`--rootless`) map only container root, so they start no session.
   under the name `pc-system-bus`, so the daemon tells it from the session's; services own names as their
   `system.d` files allow, and nothing is activated). A person's `flatpak install` goes to their own
   installation, which `FLATPAK_USER_DIR` (default `exec` environment) puts at `/var/lib/flatpak-user`, in the
-  container, owned by its user, rather than among their files in their home: `flatpak remote-add --user` once,
-  then `flatpak install flathub <app>`. System installs need root: `sudo flatpak ...` (the user has sudo
-  without a password). The menu lists the apps of both installations (`var/lib/flatpak/exports` and
+  container, owned by its user, rather than among their files in their home. The daemon adds Flathub to it
+  (`flatpak remote-add --user`, once, as the user, when the network is there), so `flatpak install flathub <app>`
+  and `flatpak run <app>` work with no sudo, as on a desktop distro: flatpak finds the remote only in the user's
+  installation and installs there. Without a polkit agent and `flatpak-system-helper`, a system install
+  (`flatpak remote-add` or `install --system`) needs root: `sudo flatpak ...` (the user has sudo without a
+  password). Apps run through bubblewrap in a user namespace of the container's own, so no setuid is needed.
+  The menu lists the apps of both installations (`var/lib/flatpak/exports` and
   `var/lib/flatpak-user/exports`) with their icons, following Flatpak's links inside the rootfs.
 - **Launcher entries.** `apps` reads the desktop files of the user's XDG data folders: `~/.local/share` (the home is
   Android's storage, so it is read also while the container is stopped; Wine and hand-made entries live there),

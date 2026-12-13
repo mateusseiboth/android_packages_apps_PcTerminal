@@ -123,6 +123,34 @@ static int has_flatpak_repo(const struct session_target *t)
 	return fd >= 0;
 }
 
+/* The user's own Flatpak installation (FLATPAK_USER_DIR, runtime.c) starts with no remote, and a system one is
+ * out of reach (no polkit, no flatpak-system-helper: only root writes it). Without a remote of the user's,
+ * `flatpak install flathub <app>` has nowhere to install but the system, which asks for root. With Flathub in
+ * the user's installation, flatpak finds the remote there and installs and runs apps with no sudo. As the user,
+ * once: it needs the network, so a start offline tries again at the next one. */
+static void build_flatpak_user_remote(struct command *c, program_paths paths)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "remote-add");
+	add_arg(c, "--user");
+	add_arg(c, "--if-not-exists");
+	add_arg(c, "flathub");
+	add_arg(c, "https://dl.flathub.org/repo/flathub.flatpakrepo");
+}
+
+/* Any remote of the user's installation: a person who removed Flathub keeps it removed. A failed first try may
+ * leave the repository without a remote, so the repository alone is not the sign. */
+static int has_flatpak_user_remote(const struct session_target *t)
+{
+	char config[4096] = "";
+	int fd = open_in_root(t->root_fd, "var/lib/flatpak-user/repo/config", O_RDONLY | O_CLOEXEC, 0);
+	if (fd < 0)
+		return 0;
+	ssize_t n = read(fd, config, sizeof config - 1);
+	close(fd);
+	return n > 0 && strstr(config, "[remote \"") != NULL;
+}
+
 /* The Android user's language, when the distro's glibc has its sources but not the locale (Debian and Arch
  * make only what /etc/locale.gen asks for). Until it is made, programs get C.UTF-8 (settings.c). */
 static void build_locale(struct command *c, program_paths paths)
@@ -288,6 +316,7 @@ static const struct piece PIECES[] = {
 	{ "locale", { "localedef" }, { { { "localedef" }, build_locale, 0 } }, NULL, 1, has_wanted_locale },
 	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, NULL },
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
+	{ "flatpak-user-remote", { "flatpak" }, { { { "flatpak" }, build_flatpak_user_remote, 0 } }, NULL, 0, has_flatpak_user_remote },
 	{ "bus",
 	  { "dbus-daemon" },
 	  { { { "dbus-daemon" }, build_dbus_daemon, 0 }, { { "dbus-daemon" }, build_bundle_dbus_daemon, 1 } },
