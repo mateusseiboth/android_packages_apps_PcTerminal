@@ -89,6 +89,12 @@ struct sys_ops {
 	 * `network users`, so their traffic follows the VPN of that network. NULL when the host cannot. Not an error
 	 * when old_id is already gone; -1 when new_id could not be given the range. */
 	int (*sync_vpn)(const struct sys_env *env, unsigned user, long long old_id, long long new_id);
+	/* A host process by a handle that stays the same process when its pid is reused (pidfd): open_process is the
+	 * handle or -1 (gone); signal_process 0, or -1 when that process is gone; wait_process 1 when it ended within
+	 * ms. The handle is closed with close(). */
+	int (*open_process)(int pid);
+	int (*signal_process)(int handle, int sig);
+	int (*wait_process)(int handle, int ms);
 };
 
 int linux_sync_vpn(const struct sys_env *env, unsigned user, long long old_id, long long new_id);
