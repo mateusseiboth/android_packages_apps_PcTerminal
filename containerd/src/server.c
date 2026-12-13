@@ -43,6 +43,7 @@
 #define PROGRESS_EVERY_MS 250
 #define STOP_WAIT_STEPS 70 /* of STEP_MS: the init gives its processes 5 s */
 #define KILL_WAIT_STEPS 20
+#define TERM_WAIT_STEPS 20 /* of STEP_MS: a closed app's grace after SIGTERM */
 #define STEP_MS 100
 #define TERMINAL_MAX 1000
 #define BACKUP_ZSTD_LEVEL 3
@@ -785,6 +786,49 @@ static const char *handle_exec(struct request *q)
 	if (q->s->ops->exec_in(q->s->env, &spec, &pty, &pid, q->message, sizeof q->message))
 		return "exec_failed";
 	send_exec_reply(q, pid, pty);
+	return NULL;
+}
+
+/* The X11 bridge serves every X11 window of a container: ending it would end all of them. */
+static int is_x11_bridge(const struct request *q, long long pid)
+{
+	char path[PATH_MAX], comm[64];
+	snprintf(path, sizeof path, "%s/%lld/comm", q->s->env->proc, pid);
+	return !read_text_file(path, comm, sizeof comm) && (!strncmp(comm, "xwayland-satell", 15) || !strncmp(comm, "Xwayland", 8));
+}
+
+/* A process of one of the caller's containers (host pid), told by its cgroup. */
+static int is_process_of_user(const struct request *q, long long pid)
+{
+	char path[PATH_MAX], text[4096], prefix[48];
+	snprintf(path, sizeof path, "%s/%lld/cgroup", q->s->env->proc, pid);
+	snprintf(prefix, sizeof prefix, "pc-containers/u%u-", q->user);
+	return !read_text_file(path, text, sizeof text) && strstr(text, prefix);
+}
+
+/* Ends the app of a Linux window that does not answer a close: SIGTERM, SIGKILL after a short grace. The
+ * Wayland socket's pid is the host's, so the Wayland compositor asks here, where container uids and a hidden
+ * /proc do not matter. The X11 bridge is never ended: the reply says "x11" and the caller finds the X11 app. */
+static const char *handle_kill(struct request *q)
+{
+	long long pid = 0;
+	if (json_int(q->j, "pid", &pid) || pid <= 1)
+		return fail(q, "bad_request", "the request needs a pid");
+	if (!is_process_of_user(q, pid))
+		return fail(q, "not_found", "not a process of your containers");
+	struct jw w;
+	if (is_x11_bridge(q, pid)) {
+		begin_reply(q, &w);
+		jw_key_bool(&w, "x11", 1);
+		send_reply(q, &w, -1);
+		return NULL;
+	}
+	q->s->ops->send_signal((int)pid, SIGTERM);
+	for (int i = 0; i < TERM_WAIT_STEPS && !q->s->ops->send_signal((int)pid, 0); i++)
+		q->s->ops->sleep_ms(STEP_MS);
+	if (!q->s->ops->send_signal((int)pid, 0))
+		q->s->ops->send_signal((int)pid, SIGKILL);
+	send_ok(q);
 	return NULL;
 }
 
@@ -1613,7 +1657,7 @@ static const struct {
 	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
 	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
-	{ "export", handle_export }, { "import", handle_import },
+	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
 };
