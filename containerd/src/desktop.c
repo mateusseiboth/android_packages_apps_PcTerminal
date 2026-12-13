@@ -477,10 +477,15 @@ static int has_program(const struct app_places *p, const char *program)
 
 /* The XDG data folders, best first: XDG_DATA_HOME, XDG_DATA_DIRS (both from the container's
  * /etc/environment when it sets them), then what Flatpak exports, system-wide and for the user
- * (FLATPAK_USER_DIR, runtime.c): the distro's own packages hide a Flatpak app of the same id. */
+ * (FLATPAK_USER_DIR, runtime.c): the distro's own packages hide a Flatpak app of the same id. The two Flatpak
+ * folders always fit: the folders before them stop at FLATPAK_DIRS places short of the cap, so a long
+ * XDG_DATA_DIRS never hides the apps Flatpak installed. */
+#define FLATPAK_DIRS 2
+
 struct data_dirs {
 	char dirs[DATA_DIRS_MAX][256];
 	int count;
+	int limit;
 };
 
 static void add_data_dir(struct data_dirs *d, const char *home, const char *dir)
@@ -488,7 +493,7 @@ static void add_data_dir(struct data_dirs *d, const char *home, const char *dir)
 	char path[256];
 	int has_home = !strncmp(dir, "$HOME", 5) && (dir[5] == '/' || !dir[5]);
 	snprintf(path, sizeof path, "%s%s", has_home ? home : "", dir + (has_home ? 5 : 0));
-	if (*path != '/' || d->count == DATA_DIRS_MAX || (has_home && !*home))
+	if (*path != '/' || d->count >= d->limit || (has_home && !*home))
 		return;
 	for (int i = 0; i < d->count; i++)
 		if (!strcmp(d->dirs[i], path))
@@ -529,12 +534,13 @@ static void find_data_dirs(const struct app_places *p, struct data_dirs *d)
 	static char environment[8192];
 	char data_home[256], data_dirs[1024];
 	const char *home = p->home ? p->home : "";
-	*d = (struct data_dirs){ 0 };
+	*d = (struct data_dirs){ .limit = DATA_DIRS_MAX - FLATPAK_DIRS };
 	read_place(p, "/etc/environment", environment, sizeof environment);
 	find_environment(environment, "XDG_DATA_HOME", data_home, sizeof data_home);
 	find_environment(environment, "XDG_DATA_DIRS", data_dirs, sizeof data_dirs);
 	add_data_dir(d, home, *data_home ? data_home : "$HOME/.local/share");
 	add_dir_list(d, home, *data_dirs ? data_dirs : "/usr/local/share:/usr/share");
+	d->limit = DATA_DIRS_MAX;
 	add_data_dir(d, home, "/var/lib/flatpak/exports/share");
 	add_data_dir(d, home, "/var/lib/flatpak-user/exports/share");
 }
