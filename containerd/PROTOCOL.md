@@ -170,6 +170,19 @@ it. Closing the pty master hangs up the terminal (SIGHUP to its session).
 Errors: `not_found`, `start_failed`, `bad_user`, `exec_failed` (the command could not be run; `message`
 says why, e.g. `No such file or directory`).
 
+### `kill`
+
+`{"id":8,"cmd":"kill","pid":1234}` -> `{"id":8,"ok":true}`
+
+Ends the app of a Linux window that does not answer a close. `pid` is the process's pid on the host (what the
+Wayland socket's `SO_PEERCRED` gives). It must be a process of the caller's containers (its cgroup is
+`pc-containers/u<user>-<name>`). The daemon sends SIGTERM, waits up to 2 s, then SIGKILL, and replies when the
+process is gone or killed. When the process is the X11 bridge (`xwayland-satellite` or `Xwayland`, which serve every
+X11 window of the container) nothing is sent and the reply is `{"id":8,"ok":true,"x11":true}`: the caller finds the
+X11 app itself and ends it with `exec`.
+
+Errors: `bad_request` (no pid), `not_found` (not a process of the caller's containers).
+
 ### `settings`
 
 Android's settings the caller's containers follow (README, "Android's settings"). The compositor sends them at login

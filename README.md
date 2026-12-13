@@ -498,7 +498,7 @@ the launcher. The tab runs the command with a pty (`exec` with `argv` and `cwd`)
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
-`create`, `start`, `stop`, `delete`, `rename`, `exec`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `usb_list`,
+`create`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `usb_list`,
 `usb_share`, `usb_unshare`, `disk_list`, `disk_share`, `disk_unshare`, progress events, fds by
 `SCM_RIGHTS`, error codes. Change it only together with `containerd/src/server.c`, `ContainerClient.kt` and this
 README.
