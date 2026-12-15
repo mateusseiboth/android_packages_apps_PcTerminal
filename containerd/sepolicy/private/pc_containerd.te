@@ -12,6 +12,13 @@ permissive pc_containerd;
 # The system app (PcTerminal, the compositor) of any user talks to the socket.
 unix_socket_connect(system_app, pc_containerd, pc_containerd)
 
+# The compositor's sound pipes (PcWayland's AudioHub, AudioOut, MicIn; Fifos.open): it lists
+# /data/misc/pc-wayland/<user>/audio and watches it and its parent with inotify for pipes coming and going, then
+# opens each <container>.out and .in for reading and writing (FIONREAD on the microphone's), making one again
+# and setting its mode when what is there is not a FIFO.
+allow system_app pc_wayland_data_file:dir { search getattr open read watch write add_name remove_name };
+allow system_app pc_wayland_data_file:fifo_file { create getattr setattr open read write ioctl unlink };
+
 # USB devices and disks given to the containers (README, "USB devices and drives"). Clone of a device node's
 # mount (open_tree, which only needs getattr on the node and its folders), kernel uevents of the watcher, and the
 # marker file that tells the watcher a container's nodes changed. None of these is in an AOSP neverallow.

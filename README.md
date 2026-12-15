@@ -540,7 +540,8 @@ tools/typecheck.sh                           # compiles core + Compose UI agains
 
 `pc_containerd` is a permissive domain with the allow rules for what it does on its own files (`/data/linux`, `/data/misc/pc-wayland`, the device nodes) and none yet for the mounts below (the whole device is permissive for now). It labels
 the binary, the socket (`pc_containerd_socket`), `/data/linux` (`pc_linux_data_file`) and
-`/data/misc/pc-wayland` (`pc_wayland_data_file`), and lets `system_app` connect. An enforcing build needs: mount
+`/data/misc/pc-wayland` (`pc_wayland_data_file`), and lets `system_app` connect, list and watch (inotify) the
+compositor's sound folder and open its FIFOs (PcWayland's `AudioHub`). An enforcing build needs: mount
 permissions for proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and binds below `/data/linux` (AOSP's neverallows
 forbid most of them to a coredomain), `pivot_root`, `cap_userns` capabilities, `open_tree`/`mount_setattr` on
 `media_rw_data_file`, writes to `/sys/fs/cgroup`, the external volumes (below), and above all a domain of their own for the containers'
