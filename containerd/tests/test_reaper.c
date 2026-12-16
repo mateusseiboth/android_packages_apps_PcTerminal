@@ -86,7 +86,7 @@ static void the_init_adopts_reaps_and_ends_commands(void)
 	CHECK(!mkdir(cgroup_dir, 0755));
 	plan[0] = (struct mount_step){ .kind = MOUNT_PROC, .source = "proc", .target = "/proc" };
 	plan[1] = (struct mount_step){ .kind = MOUNT_RBIND, .source = "/usr", .target = "/usr" };
-	struct start_spec spec = { "reaper", rootfs, cgroup_dir, "tester", ID_BASE, 0, plan, 2, NULL };
+	struct start_spec spec = { "reaper", rootfs, cgroup_dir, "tester", ID_BASE, 0, plan, 2, NULL, 0 };
 	int init = -1;
 	CHECK(!linux_sys_ops()->start_init(&env, &spec, &init) && init > 0);
 

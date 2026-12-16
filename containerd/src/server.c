@@ -166,6 +166,7 @@ static void write_container(struct jw *w, const struct container *c, int running
 	jw_key_string(w, "distro", c->distro);
 	jw_key_string(w, "release", c->release);
 	jw_key_int(w, "created", c->created);
+	jw_key_bool(w, "own_home", c->own_home);
 	jw_key_string(w, "user", c->user);
 	jw_key_string(w, "state", running ? "running" : "stopped");
 	jw_end_object(w);
@@ -231,13 +232,55 @@ static unsigned read_storage_uid(const struct request *q)
 	return read_text_file(q->s->env->packages_list, text, sizeof text) ? 0 : find_storage_uid(text, q->user);
 }
 
+/* <media_root>/<user>/linux/<name>/home, in the person's storage (README, "Own home"): the folders above it
+ * belong to media_rw as Android's own storage folders do, the home to the owner the container's user maps to
+ * (MediaProvider's uid, else the user's own host id). Made best effort: without it the init makes a home inside the rootfs. */
+static void prepare_own_home(struct request *q, const struct container *c)
+{
+	const struct sys_env *env = q->s->env;
+	unsigned storage_uid = read_storage_uid(q), user_id = c->id_base + CONTAINER_USER_ID;
+	struct own_folder {
+		const char *name;
+		unsigned uid, gid;
+		mode_t mode;
+	} const folders[] = { { "linux", AID_MEDIA_RW, AID_MEDIA_RW, 0775 },
+			      { c->name, AID_MEDIA_RW, AID_MEDIA_RW, 0775 },
+			      { "home", storage_uid ? storage_uid : user_id, storage_uid ? AID_MEDIA_RW : user_id, 0775 } };
+	char root[PATH_MAX];
+	if (!env->media_root)
+		return;
+	snprintf(root, sizeof root, "%s/%u", env->media_root, q->user);
+	int dir = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	for (size_t i = 0; dir >= 0 && i < sizeof folders / sizeof *folders; i++) {
+		struct stat st;
+		int made = !mkdirat(dir, folders[i].name, folders[i].mode);
+		if (made && q->s->ops->chown_at(NULL, dir, folders[i].name, folders[i].uid, folders[i].gid))
+			fprintf(stderr, "pc-containerd: %s: own home folder %s keeps its owner\n", c->name, folders[i].name);
+		if (made)
+			fchmodat(dir, folders[i].name, folders[i].mode, 0);
+		int next = !fstatat(dir, folders[i].name, &st, AT_SYMLINK_NOFOLLOW) && S_ISDIR(st.st_mode)
+				   ? openat(dir, folders[i].name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+				   : -1;
+		close(dir);
+		dir = next;
+	}
+	if (dir >= 0)
+		close(dir);
+}
+
 static const char *start_container(struct request *q, const struct container *c, const char *resolv)
 {
 	char cgroup_dir[PATH_MAX], rootfs[PATH_MAX];
 	struct mount_step plan[MOUNT_STEPS_MAX];
+	char own_home[PATH_MAX];
 	const struct sys_env *env = q->s->env;
 	struct plan_input in = { env->dev, env->media_root, env->wayland_root, q->user, c->user, env->x11_bundle, env->external_root != NULL,
-				 env->system_fonts, env->product_fonts };
+				 env->system_fonts, env->product_fonts, NULL };
+	if (c->own_home) {
+		prepare_own_home(q, c);
+		build_own_home_path(env->media_root, q->user, c->name, own_home, sizeof own_home);
+		in.own_home = own_home;
+	}
 	int count = build_mount_plan(&in, plan, MOUNT_STEPS_MAX), pid = 0;
 	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
 	build_container_path(&q->st, q->user, c->name, "rootfs", rootfs, sizeof rootfs);
@@ -248,7 +291,7 @@ static const char *start_container(struct request *q, const struct container *c,
 		fprintf(stderr, "pc-containerd: %s: no sound pipes\n", c->name);
 	prepare_wayland_dir(q->s, q->user);
 	open_container_dirs(&q->st, q->user, c->name); /* containers made before the folders were 0711 */
-	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv };
+	struct start_spec spec = { c->name, rootfs, cgroup_dir, c->user, c->id_base, read_storage_uid(q), plan, count, resolv, c->own_home };
 	if (count < 0 || q->s->ops->start_init(env, &spec, &pid)) {
 		rmdir(cgroup_dir);
 		return "start_failed";
@@ -401,6 +444,7 @@ static const char *check_create(struct request *q, struct container *c)
 	snprintf(c->distro, sizeof c->distro, "%s", distro);
 	snprintf(c->release, sizeof c->release, "%s", release);
 	snprintf(c->user, sizeof c->user, "%s", user ? user : "user");
+	c->own_home = json_bool(q->j, "own_home", 0);
 	return NULL;
 }
 
@@ -435,6 +479,8 @@ static const char *handle_create(struct request *q)
 		remove_container(&q->st, q->user, c.name);
 		return error;
 	}
+	if (c.own_home)
+		prepare_own_home(q, &c);
 	send_container(q, &c);
 	return NULL;
 }
@@ -573,6 +619,30 @@ static const char *handle_delete(struct request *q)
 	return NULL;
 }
 
+/* <media_root>/<user>/linux/<name>: what an own home leaves in the storage, also after the container is deleted. */
+static void build_own_folder_path(const struct request *q, const char *name, char *out, size_t cap)
+{
+	snprintf(out, cap, "%s/%u/linux/%s", q->s->env->media_root ? q->s->env->media_root : "", q->user, name);
+}
+
+static int has_own_home_folder(const struct request *q, const char *name)
+{
+	char path[PATH_MAX];
+	struct stat st;
+	build_own_folder_path(q, name, path, sizeof path);
+	return !lstat(path, &st);
+}
+
+/* The home goes with the new name, so linux/<name>/home keeps showing the container's files. */
+static void rename_own_home_folder(const struct request *q, const char *name, const char *new_name)
+{
+	char from[PATH_MAX], to[PATH_MAX];
+	build_own_folder_path(q, name, from, sizeof from);
+	build_own_folder_path(q, new_name, to, sizeof to);
+	if (rename(from, to) && errno != ENOENT)
+		fprintf(stderr, "pc-containerd: %s: the own home folder stays at linux/%s\n", new_name, name);
+}
+
 static const char *handle_rename(struct request *q)
 {
 	struct container c, renamed;
@@ -584,8 +654,12 @@ static const char *handle_rename(struct request *q)
 		return "bad_name";
 	if (find_running_init(q, c.name) > 0)
 		return "running";
+	if (c.own_home && has_own_home_folder(q, new_name))
+		return "exists";
 	if (rename_container(&q->st, q->user, c.name, new_name))
 		return errno == EEXIST || errno == ENOTEMPTY ? "exists" : "io";
+	if (c.own_home)
+		rename_own_home_folder(q, c.name, new_name);
 	remove_audio_fifos(q->s->env->wayland_root, q->user, c.name); /* the next start makes the new name's */
 	if (find_container(&q->st, q->user, new_name, &renamed))
 		return "io";
@@ -597,7 +671,7 @@ static const char *handle_rename(struct request *q)
 
 struct exec_request {
 	char *argv[ARGV_MAX + 1];
-	char shell[256], home[64], cwd[PATH_MAX];
+	char shell[256], home[64], storage[64], cwd[PATH_MAX];
 	const char *account;
 	unsigned uid;
 	int use_pty, rows, cols;
@@ -623,6 +697,7 @@ static void set_account(struct exec_request *x, const struct container *c, int i
 	x->account = is_root ? "root" : c->user;
 	x->uid = is_root ? 0 : CONTAINER_USER_ID;
 	snprintf(x->home, sizeof x->home, is_root ? "/root" : "/home/%s", c->user);
+	snprintf(x->storage, sizeof x->storage, c->own_home ? ANDROID_STORAGE_TARGET : "/home/%s", c->user);
 }
 
 static const char *read_account(struct request *q, const struct container *c, struct exec_request *x)
@@ -690,7 +765,7 @@ static const char *read_env(struct request *q, struct exec_request *x)
 		keys[n] = m->key;
 		values[n++] = m->str;
 	}
-	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty, x->lang, x->settings.cursor_size };
+	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty, x->lang, x->settings.cursor_size, x->storage };
 	return build_exec_env(&x->env, &in, keys, values, n) ? fail(q, "bad_request", "env has a name that is not valid") : NULL;
 }
 
@@ -740,7 +815,7 @@ static void start_user_session(struct request *q, const struct container *c, int
 	set_account(&x, c, 0);
 	read_shell(q, c, &x);
 	read_exec_settings(q, c, &x);
-	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size };
+	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage };
 	int root = open_rootfs(q, c);
 	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
 	struct session_target t = { q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
@@ -974,8 +1049,13 @@ struct opened_places {
 static int open_places(struct request *q, const struct container *c, struct opened_places *o)
 {
 	char storage[PATH_MAX];
+	const char *media_root = q->s->env->media_root ? q->s->env->media_root : "";
 	snprintf(o->home, sizeof o->home, "/home/%s", c->user);
-	snprintf(storage, sizeof storage, "%s/%u", q->s->env->media_root ? q->s->env->media_root : "", q->user);
+	/* The apps of the home's own data folders: the person's storage, or the container's own home folder. */
+	if (c->own_home)
+		build_own_home_path(media_root, q->user, c->name, storage, sizeof storage);
+	else
+		snprintf(storage, sizeof storage, "%s/%u", media_root, q->user);
 	o->places.root_fd = open_rootfs(q, c);
 	o->places.home_fd = q->s->env->media_root ? open(storage, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
 	o->places.home = o->home;

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "container_files.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
@@ -335,6 +336,75 @@ static void write_schema_override(const struct container_files *f)
 	if (!access(path, F_OK) || save_text_file(path, SCHEMA_OVERRIDE, 0644))
 		return;
 	compile_schemas(f);
+}
+
+#define SKEL_DEPTH_MAX 6
+
+/* Copies the folder at fd into the new folder at to_fd, entries of any other kind than files and folders left out. */
+static void copy_skel(int from_fd, int to_fd, int depth)
+{
+	DIR *d = depth < SKEL_DEPTH_MAX ? fdopendir(from_fd) : NULL;
+	if (!d) {
+		close(from_fd);
+		return;
+	}
+	for (struct dirent *e; (e = readdir(d));) {
+		struct stat st;
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || fstatat(from_fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW))
+			continue;
+		if (S_ISDIR(st.st_mode) && !mkdirat(to_fd, e->d_name, st.st_mode & 0777)) {
+			int sub_from = openat(from_fd, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+			int sub_to = openat(to_fd, e->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+			if (sub_from >= 0 && sub_to >= 0)
+				copy_skel(sub_from, sub_to, depth + 1);
+			else if (sub_from >= 0)
+				close(sub_from);
+			if (sub_to >= 0)
+				close(sub_to);
+			continue;
+		}
+		int in = S_ISREG(st.st_mode) ? openat(from_fd, e->d_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
+		int out = in >= 0 ? openat(to_fd, e->d_name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, st.st_mode & 0777) : -1;
+		char buf[8192];
+		for (ssize_t n; in >= 0 && out >= 0 && (n = read(in, buf, sizeof buf)) > 0;)
+			if (write(out, buf, (size_t)n) != n)
+				break;
+		if (in >= 0)
+			close(in);
+		if (out >= 0)
+			close(out);
+	}
+	closedir(d); /* closes from_fd */
+}
+
+static int is_empty_dir(const char *path)
+{
+	DIR *d = opendir(path);
+	int is_empty = d != NULL;
+	for (struct dirent *e; d && (e = readdir(d));)
+		is_empty = is_empty && (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."));
+	if (d)
+		closedir(d);
+	return is_empty;
+}
+
+void seed_home(const struct container_files *f)
+{
+	char home[PATH_MAX], skel[PATH_MAX];
+	snprintf(home, sizeof home, "%s/home/%s", f->root, f->user);
+	snprintf(skel, sizeof skel, "%s/etc/skel", f->root);
+	if (!is_empty_dir(home))
+		return;
+	int old_uid = setfsuid(CONTAINER_USER_ID), old_gid = setfsgid(CONTAINER_USER_ID);
+	int from = open(skel, O_RDONLY | O_DIRECTORY | O_CLOEXEC), to = open(home, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (from >= 0 && to >= 0)
+		copy_skel(from, to, 0);
+	else if (from >= 0)
+		close(from);
+	if (to >= 0)
+		close(to);
+	setfsuid((uid_t)old_uid);
+	setfsgid((gid_t)old_gid);
 }
 
 /* Written as the container's user (fsuid) for the settings.ini files, as root for the schema default. */

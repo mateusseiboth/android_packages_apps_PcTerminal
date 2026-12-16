@@ -50,6 +50,8 @@
     <string name="install_list_failed">Não foi possível carregar a lista. Verifique a conexão com a internet e tente de novo.</string>
     <string name="install_chosen">%1$s %2$s</string>
     <string name="install_name_label">Nome do contêiner</string>
+    <string name="install_own_home_label">Pasta pessoal separada</string>
+    <string name="install_own_home_hint">Desligado: a pasta pessoal são os seus arquivos do Android. Ligado: o contêiner tem a própria pasta pessoal e os seus arquivos do Android ficam em /mnt/android. No Android ela fica em linux/%1$s/home.</string>
     <string name="install_button">Instalar</string>
     <string name="install_downloading">Baixando: %1$s de %2$s</string>
     <string name="install_checking">Verificando o download</string>

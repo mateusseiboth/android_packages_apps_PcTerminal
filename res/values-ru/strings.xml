@@ -50,6 +50,8 @@
     <string name="install_list_failed">Не удалось загрузить список. Проверьте подключение к интернету и повторите попытку.</string>
     <string name="install_chosen">%1$s %2$s</string>
     <string name="install_name_label">Имя контейнера</string>
+    <string name="install_own_home_label">Отдельная домашняя папка</string>
+    <string name="install_own_home_hint">Выключено: домашняя папка совпадает с вашими файлами Android. Включено: у контейнера своя домашняя папка, а файлы Android находятся в /mnt/android. В Android она находится в linux/%1$s/home.</string>
     <string name="install_button">Установить</string>
     <string name="install_downloading">Загрузка: %1$s из %2$s</string>
     <string name="install_checking">Проверка загруженного файла</string>

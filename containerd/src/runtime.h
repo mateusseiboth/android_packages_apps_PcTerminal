@@ -14,6 +14,7 @@ struct env_input {
 	int use_pty;
 	const char *lang;  /* Android's language as settings.c's build_lang gives it; NULL: C.UTF-8 */
 	int cursor_size;   /* Android's pointer size; 0: 24 */
+	const char *storage; /* where Android's storage is in the container (PC_STORAGE); NULL or "": the home */
 };
 
 struct exec_env {

@@ -36,6 +36,7 @@ struct start_spec {
 	const struct mount_step *plan;
 	int plan_count;
 	const char *resolv_conf; /* text for /etc/resolv.conf, or NULL to leave it */
+	int is_own_home;         /* the home is the container's own: no Android folder names in it, /etc/skel as its start */
 };
 
 /* A running container the daemon acts on: its external volumes are brought up to date (README, "External

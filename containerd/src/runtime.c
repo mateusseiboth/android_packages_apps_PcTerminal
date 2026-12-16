@@ -105,6 +105,9 @@ int build_exec_env(struct exec_env *e, const struct env_input *in, const char *c
 		/* The distro's xdg-desktop-portal takes its backends and portals.conf from the bundle only: PcWayland's
 		 * pc-portal, and gnome-keyring for secrets (README, "Session"). */
 		{ "XDG_DESKTOP_PORTAL_DIR", "/run/pc-x11/share/xdg-desktop-portal/portals" },
+		/* Where Android's files are: the home, or /mnt/android in a container with its own home. The bundle's
+		 * xdg-open and the portal send paths of this folder to Android. */
+		{ "PC_STORAGE", in->storage && *in->storage ? in->storage : in->home },
 		{ "XCURSOR_SIZE", cursor_size },
 		{ "QT_QPA_PLATFORMTHEME", "gtk3" },
 	};

@@ -9,6 +9,7 @@ struct container {
 	char user[33];
 	long long created;
 	unsigned id_base;
+	int own_home; /* /home/<user> is the container's own folder, not Android's storage (README, "Own home") */
 };
 
 struct store {

@@ -30,6 +30,7 @@ int save_container_config(const char *path, const struct container *c)
 	jw_key_string(&w, "release", c->release);
 	jw_key_int(&w, "created", c->created);
 	jw_key_string(&w, "user", c->user);
+	jw_key_bool(&w, "own_home", c->own_home);
 	jw_key(&w, "uid_map");
 	jw_begin_object(&w);
 	jw_key_int(&w, "inside", 0);
@@ -59,6 +60,7 @@ static int read_config_json(const struct json *j, struct container *c)
 	    json_int(json_find(j, "uid_map"), "outside", &outside))
 		return -1;
 	c->id_base = (unsigned)outside;
+	c->own_home = json_bool(j, "own_home", 0);
 	return is_valid_user_name(c->user) ? 0 : -1;
 }
 

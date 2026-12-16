@@ -50,6 +50,8 @@
     <string name="install_list_failed">Could not load the list. Check the internet connection and try again.</string>
     <string name="install_chosen">%1$s %2$s</string>
     <string name="install_name_label">Container name</string>
+    <string name="install_own_home_label">Separate home folder</string>
+    <string name="install_own_home_hint">Off: the home is your Android files. On: the container has its own home and your Android files are in /mnt/android. In Android the home is at linux/%1$s/home.</string>
     <string name="install_button">Install</string>
     <string name="install_downloading">Downloading: %1$s of %2$s</string>
     <string name="install_checking">Checking the download</string>

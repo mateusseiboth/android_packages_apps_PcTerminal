@@ -3,8 +3,9 @@
  * the container; sources are host paths. sysops_linux.c carries the plan out.
  */
 #pragma once
+#include <stddef.h>
 
-#define MOUNT_STEPS_MAX 32 /* build_mount_plan makes 28 at most */
+#define MOUNT_STEPS_MAX 32 /* build_mount_plan makes 29 at most */
 
 enum mount_kind {
 	MOUNT_PROC,    /* a proc of the container's pid namespace */
@@ -39,7 +40,14 @@ struct plan_input {
 	int has_external;         /* a /media for Android's external volumes (sync_media attaches them) */
 	const char *system_fonts; /* /system/fonts, or NULL */
 	const char *product_fonts;
+	const char *own_home; /* host folder of the container's own home (build_own_home_path), or NULL: the home is the storage */
 };
+
+/* Where Android's storage is inside a container with its own home. */
+#define ANDROID_STORAGE_TARGET "/mnt/android"
+
+/* <media_root>/<user_id>/linux/<name>/home: in the person's storage, so Android shows it at linux/<name>/home. */
+void build_own_home_path(const char *media_root, unsigned user_id, const char *name, char *out, size_t cap);
 
 /* Where Android's fonts are in every container (container_files.c adds them to fontconfig). */
 #define FONTS_ROOT "/run/pc-fonts"

@@ -590,6 +590,11 @@ static void set_icon(struct desktop_app *app, const char *path)
 	app->icon_format = find_format(path);
 }
 
+static int is_flatpak_source(const char *source)
+{
+	return !strncmp(source, "flatpak", 7);
+}
+
 static void find_app_icon(const struct app_places *p, const struct data_dirs *d, struct desktop_app *app)
 {
 	char name[256], path[1024], place[128];
@@ -607,15 +612,20 @@ static void find_app_icon(const struct app_places *p, const struct data_dirs *d,
 		name[strlen(name) - 4] = 0;
 	if (!*name || strchr(name, '/'))
 		return;
-	for (size_t i = 0; i < sizeof ICON_PLACES / sizeof *ICON_PLACES; i++)
-		for (int r = 0; r < d->count; r++) {
-			snprintf(place, sizeof place, "%s/%s", "%s", ICON_PLACES[i]);
-			snprintf(path, sizeof path, place, d->dirs[r], name);
-			if (is_regular_place(p, path, 0)) {
-				set_icon(app, path);
-				return;
+	/* A Flatpak app and a distro package of the same program can share an icon name: the first pass looks only
+	 * where the entry itself comes from (Flatpak's exports, or the other folders), the second anywhere. */
+	for (int pass = 0; pass < 2; pass++)
+		for (size_t i = 0; i < sizeof ICON_PLACES / sizeof *ICON_PLACES; i++)
+			for (int r = 0; r < d->count; r++) {
+				if (pass == 0 && is_flatpak_source(find_source(p, d->dirs[r])) != is_flatpak_source(app->source))
+					continue;
+				snprintf(place, sizeof place, "%s/%s", "%s", ICON_PLACES[i]);
+				snprintf(path, sizeof path, place, d->dirs[r], name);
+				if (is_regular_place(p, path, 0)) {
+					set_icon(app, path);
+					return;
+				}
 			}
-		}
 }
 
 int open_icon_in(const struct app_places *p, const char *path, const char **format, int *size)

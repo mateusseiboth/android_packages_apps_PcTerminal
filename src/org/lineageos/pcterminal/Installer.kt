@@ -35,14 +35,14 @@ sealed interface InstallOutcome {
 class Installer(private val cacheDir: File) {
     fun fetchImages(): List<DistroImage> = ImageIndex.parse(readText(ImageIndex.INDEX_URL))
 
-    fun install(image: DistroImage, name: String, user: String, onStep: (InstallStep) -> Unit): InstallOutcome {
+    fun install(image: DistroImage, name: String, user: String, isOwnHome: Boolean, onStep: (InstallStep) -> Unit): InstallOutcome {
         val file = File(cacheDir, "rootfs-${image.distro}-${image.release}.tar.xz")
         return try {
             val expected = ImageIndex.findRootfsSum(readText(image.sumsUrl)) ?: return InstallOutcome.Failed(InstallFailure.DOWNLOAD)
             val actual = download(image.rootfsUrl, file, onStep)
             onStep(InstallStep.Checking)
             if (actual != expected) return InstallOutcome.Failed(InstallFailure.CHECKSUM)
-            create(file, image, name, user, onStep)
+            create(file, image, name, user, isOwnHome, onStep)
         } catch (e: IOException) {
             InstallOutcome.Failed(InstallFailure.DOWNLOAD)
         } finally {
@@ -50,12 +50,12 @@ class Installer(private val cacheDir: File) {
         }
     }
 
-    private fun create(file: File, image: DistroImage, name: String, user: String, onStep: (InstallStep) -> Unit): InstallOutcome {
+    private fun create(file: File, image: DistroImage, name: String, user: String, isOwnHome: Boolean, onStep: (InstallStep) -> Unit): InstallOutcome {
         val (read, write) = ParcelFileDescriptor.createPipe()
         val feeder = Thread { feed(file, write) }.apply { start() }
         val result = read.use {
             DaemonConnection.withClient { client ->
-                client.create(name, image.distro, image.release, user, read.fileDescriptor) { bytes, files ->
+                client.create(name, image.distro, image.release, user, read.fileDescriptor, isOwnHome) { bytes, files ->
                     onStep(InstallStep.Extracting(bytes, files))
                 }
             }

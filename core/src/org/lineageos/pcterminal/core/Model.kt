@@ -16,6 +16,8 @@ data class Container(
     val created: Long,
     val user: String,
     val state: ContainerState,
+    /** /home/<user> is the container's own folder; Android's files are in /mnt/android (README, "Own home"). */
+    val isOwnHome: Boolean = false,
 )
 
 data class ContainerStats(

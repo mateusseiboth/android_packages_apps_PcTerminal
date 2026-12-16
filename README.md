@@ -117,6 +117,7 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | notifications | `/run/pc-x11/bin/pc-notifications`, the session bus's `org.freedesktop.Notifications`, which shows the apps' notifications in Android | nothing: the X11 bundle |
 | portal | `/run/pc-x11/bin/pc-portal`, the backend of xdg-desktop-portal: Android's file picker, screenshots, printing, keeping the screen on, Android's look | nothing: the X11 bundle; `xdg-desktop-portal` for apps to reach it |
 | Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
+| Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
 | X11, without the bundle | `xwayland-satellite :0` | `xwayland-satellite`, `xorg-x11-server-Xwayland` / `xwayland` and a built satellite / `xwayland-satellite`, `xorg-xwayland` |
@@ -280,6 +281,41 @@ indexed by Android's MediaStore, so a gallery or music app may take a rescan to 
 `/data/misc/pc-wayland/<userId>` belongs to the user's system uid (`userId * 100000 + 1000`, the uid the
 compositor connects as), mode 0711: the daemon makes it, and puts owner and mode right, as soon as that uid
 connects (the compositor starts at login, before any container) and at every container start. The compositor creates `wayland-0` in it with mode 0666, so the container's uids can connect.
+
+### Own home
+
+By default the container's home is Android's storage itself (Sharing, above). A container made with **Separate home
+folder** on (`create` with `"own_home":true`, a switch in the app's install page; kept in `config.json`) gets a home of
+its own instead:
+
+| In the container | From the host | How |
+| --- | --- | --- |
+| `/home/<user>` | `/data/media/<userId>/linux/<name>/home` | the id-mapped mount of Sharing, of that folder |
+| `/mnt/android` | `/data/media/<userId>` | the same mount as the default home: Download, Documents, Pictures... |
+
+- **Seen from Android.** The folder is in the person's storage, so Android's Files app (and any app with access to
+  the storage) shows it at `linux/<name>/home`, for example `/storage/emulated/<userId>/linux/<name>/home`.
+  Files the container writes are owned on disk by MediaProvider's uid, as for the default home.
+- **Permissions.** The daemon makes `linux` and `linux/<name>` as `media_rw:media_rw` 0775, like Android's own storage
+  folders, and `home` owned by MediaProvider's uid with group `media_rw` (0775), at the container's creation and
+  at every start. The id-mapped mount shows that owner as the container's user, so the home belongs to the account
+  (`ls -ld ~` says the user, not `nobody`) and tools that check the home's owner (gpg, ssh, sudo, makepkg) are satisfied.
+  Without MediaProvider's uid (the packages list unreadable) the folder belongs to the container user's host id. With
+  a kernel that refuses the id map the folder is bound as is and `media_rw`'s group (a supplementary group of the
+  account) gives the write access.
+- **First start.** A home that is still empty gets a copy of the distro's `/etc/skel` (`.bashrc`, `.profile`), made
+  as the container's user. The XDG folders keep the distro's names (`Downloads`, `Videos`); Android's folder names
+  are written only into the default home (`user-dirs.dirs`).
+- **`PC_STORAGE`.** The exec environment names where Android's files are in the container: `/home/<user>` by default,
+  `/mnt/android` with an own home. PcWayland's bridge (the bundle's `xdg-open`, the file chooser and screenshot portal,
+  drag and drop, copy and paste of files, "Open with") takes paths under that folder to Android's storage; files in
+  an own home are not under it and are reached from Android by `linux/<name>/home`.
+- **Rename and delete.** `rename` moves the folder to `linux/<new name>` (refused with `exists` when that folder is
+  there); `delete` removes the container and leaves `linux/<name>/home` in the storage, since it holds the person's
+  files: a container made again with the same name and the switch on finds them. Remove the folder from Android's Files app.
+- **Backup** (`export`/`import`) saves the container's root file system only: the own home stays in the storage and an
+  imported container is made with the default home.
+- The home's apps (`~/.local/share/applications`, `apps`) are read from that folder.
 
 ### External storage
 
@@ -547,6 +583,10 @@ forbid most of them to a coredomain), `pivot_root`, `cap_userns` capabilities, `
 `media_rw_data_file`, writes to `/sys/fs/cgroup`, the external volumes (below), and above all a domain of their own for the containers'
 programs (a transition on exec from `pc_linux_data_file`, outside `coredomain`), or a vendor-side helper.
 
+An own home (see Own home) adds `search`, `getattr`, `add_name` and `create` on `media_rw_data_file` folders and
+`setattr` (`chown`, `chmod`) on the folders the daemon makes below `/data/media/<userId>/linux`; with the device
+permissive nothing is denied now.
+
 The external volumes (see External storage) add to the daemon's domain, with the labels as vold's mounts
 carry them (check `ls -Z /mnt/media_rw`; file systems without a `genfscon` label show as `unlabeled`):
 
@@ -593,7 +633,13 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
   the kernel's sources and not yet run on a device: ownership of each file system, the detach on unplug and
   the mount table of the daemon's namespace (whether vold's mounts reach it) are for a device to confirm.
 - **Storage without id-mapped mounts** (old kernel, a file system without support) is bound as is: its files
-  show as `nobody` and the container user cannot write them.
+  show as `nobody` and the container user cannot write them. Tools that insist on a home owned by the account fail
+  there (gpg's "unsafe ownership", ssh, makepkg on Arch): a container with an own home (see Own home) has the
+  same restriction when the id map is refused, but its home is group-writable for `media_rw`.
+- **Arch's keyring** is made by the daemon on the first start with `pacman-key --init` and `--populate` (a session
+  piece, as root, with its own `HOME` and a private `/etc/pacman.d/gnupg`; see Session). Not run on a device: how
+  long `--init` waits for entropy, and a keyring the image left half made (the check is `trustdb.gpg` plus a public
+  keyring), are for the VM test.
 - **USB devices and drives** are written against the kernel's sources and not run on a device: the id-mapped clone
   of a device node (that tmpfs takes it, that the container's user and root open it), the uevents and the unlink
   detection, `StorageManager.unmount` and `mount` for the volumes of a USB disk, and the drive coming back when a

@@ -16,6 +16,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import org.lineageos.pcterminal.core.Formats
 fun InstallPage(ui: TerminalUi, viewModel: TerminalViewModel) {
     var chosen by remember { mutableStateOf<DistroImage?>(null) }
     var name by remember { mutableStateOf("") }
+    var isOwnHome by remember { mutableStateOf(false) }
     InstallFailureDialog(ui.install, viewModel::onInstallFailureShown)
     Page {
         item { Text(stringResource(R.string.install_title), style = MaterialTheme.typography.headlineSmall) }
@@ -51,7 +53,15 @@ fun InstallPage(ui: TerminalUi, viewModel: TerminalViewModel) {
             return@Page
         }
         chosen?.let { image ->
-            item { NameForm(image, name, ui, onName = { name = it }, onInstall = { viewModel.install(image, name) }, onBack = { chosen = null }) }
+            item {
+                NameForm(
+                    image, name, isOwnHome, ui,
+                    onName = { name = it },
+                    onOwnHome = { isOwnHome = it },
+                    onInstall = { viewModel.install(image, name, isOwnHome) },
+                    onBack = { chosen = null },
+                )
+            }
             return@Page
         }
         catalogItems(ui.catalog, viewModel) { image ->
@@ -98,7 +108,16 @@ private fun DistroCard(group: DistroGroup, onChoose: (DistroImage) -> Unit) {
 }
 
 @Composable
-private fun NameForm(image: DistroImage, name: String, ui: TerminalUi, onName: (String) -> Unit, onInstall: () -> Unit, onBack: () -> Unit) {
+private fun NameForm(
+    image: DistroImage,
+    name: String,
+    isOwnHome: Boolean,
+    ui: TerminalUi,
+    onName: (String) -> Unit,
+    onOwnHome: (Boolean) -> Unit,
+    onInstall: () -> Unit,
+    onBack: () -> Unit,
+) {
     val problem = findNameProblem(name, ui.containers.map { it.name }.toSet())
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.install_chosen, image.distro, image.release), style = MaterialTheme.typography.titleMedium)
@@ -110,6 +129,13 @@ private fun NameForm(image: DistroImage, name: String, ui: TerminalUi, onName: (
             supportingText = { problem?.let { Text(stringResource(it)) } },
             singleLine = true,
         )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.install_own_home_label))
+                Text(stringResource(R.string.install_own_home_hint, name), style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = isOwnHome, onCheckedChange = onOwnHome)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onInstall, enabled = problem == null) { Text(stringResource(R.string.install_button)) }
             OutlinedButton(onClick = onBack) { Text(stringResource(R.string.action_back)) }

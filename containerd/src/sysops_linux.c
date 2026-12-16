@@ -159,14 +159,12 @@ int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside
 	return make_idmap_userns_keeping(uid_inside, gid_inside, outside, NO_KEPT_UID);
 }
 
-/* A detached copy of the storage folder where MediaProvider's files (and media_rw's group) belong to
- * the container's user. -1 when the kernel or the file system cannot: the init then binds it as is. */
-static int make_storage_mount(const struct sys_env *env, const struct start_spec *spec)
+/* A detached copy of the storage folder of a MOUNT_STORAGE step, where MediaProvider's files (and media_rw's
+ * group) belong to the container's user. -1 when the kernel or the file system cannot: the init then binds it
+ * as is. */
+static int make_storage_mount(const struct sys_env *env, const struct start_spec *spec, const struct mount_step *home)
 {
-	const struct mount_step *home = NULL;
-	for (int i = 0; i < spec->plan_count; i++)
-		home = spec->plan[i].kind == MOUNT_STORAGE ? &spec->plan[i] : home;
-	if (env->is_rootless || !spec->storage_uid || !home)
+	if (env->is_rootless || !spec->storage_uid)
 		return -1;
 	int tree = (int)syscall(SYS_open_tree, AT_FDCWD, home->source, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_RECURSIVE);
 	/* The storage's folders belong to the user media_rw. The kernel refuses any write to a file whose owner the
@@ -186,13 +184,32 @@ static int make_storage_mount(const struct sys_env *env, const struct start_spec
 	return tree;
 }
 
+/* The mounts of the plan's storage steps (the home, and Android's storage at /mnt/android with an own home),
+ * by step; -1 where a step has none. */
+struct storage_mounts {
+	int fds[MOUNT_STEPS_MAX];
+};
+
+static void make_storage_mounts(const struct sys_env *env, const struct start_spec *spec, struct storage_mounts *m)
+{
+	for (int i = 0; i < MOUNT_STEPS_MAX; i++)
+		m->fds[i] = i < spec->plan_count && spec->plan[i].kind == MOUNT_STORAGE ? make_storage_mount(env, spec, &spec->plan[i]) : -1;
+}
+
+static void close_storage_mounts(struct storage_mounts *m)
+{
+	for (int i = 0; i < MOUNT_STEPS_MAX; i++)
+		if (m->fds[i] >= 0)
+			close(m->fds[i]);
+}
+
 /* ---- carrying out the mount plan (inside the new mount namespace) ---------------------- */
 
 struct setup {
 	const struct sys_env *env;
 	const struct start_spec *spec;
 	int root_fd;    /* the rootfs, bind-mounted on itself */
-	int storage_fd; /* make_storage_mount's, or -1 */
+	const struct storage_mounts *storage;
 	int has_home;
 };
 
@@ -247,11 +264,12 @@ static int mount_sysfs(const char *path, const struct mount_step *s)
 
 static int mount_storage(struct setup *u, const char *path, const struct mount_step *s)
 {
-	u->has_home = 1;
+	int storage_fd = u->storage->fds[s - u->spec->plan];
+	u->has_home = u->has_home || !strncmp(s->target, "/home/", 6);
 	/* path is /proc/self/fd/N, a magic link: unlike mount(2), move_mount(2) does not follow it without
 	 * MOVE_MOUNT_T_SYMLINKS and fails with EINVAL, and the plain bind below cannot reach /data/media. */
 	int flags = MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_SYMLINKS;
-	if (u->storage_fd >= 0 && !syscall(SYS_move_mount, u->storage_fd, "", AT_FDCWD, path, flags))
+	if (storage_fd >= 0 && !syscall(SYS_move_mount, storage_fd, "", AT_FDCWD, path, flags))
 		return 0;
 	return mount(s->source, path, NULL, MS_BIND | MS_REC, NULL);
 }
@@ -275,7 +293,7 @@ static int run_step(struct setup *u, const struct mount_step *s)
 		return make_symlink(u, s);
 	/* The steps run inside the container's user namespace, whose root cannot search /data/media
 	 * (dr-xr-x--- media_rw): stat fails there although the parent already opened the storage. */
-	int is_storage_ready = s->kind == MOUNT_STORAGE && u->storage_fd >= 0;
+	int is_storage_ready = s->kind == MOUNT_STORAGE && u->storage->fds[s - u->spec->plan] >= 0;
 	if (s->is_optional && !is_storage_ready && is_missing_host_source(s))
 		return 0;
 	int fd = open_target(u, s, path, sizeof path), failed = fd < 0;
@@ -329,7 +347,11 @@ static void write_inside(struct setup *u)
 	snprintf(home, sizeof home, "/home/%s", u->spec->user);
 	if (!u->has_home && !mkdir(home, 0755) && chown(home, CONTAINER_USER_ID, CONTAINER_USER_ID))
 		errno = 0;
-	write_user_dirs(&f);
+	/* Android's folder names point the XDG folders of the shared home only; an own home keeps the distro's. */
+	if (u->spec->is_own_home)
+		seed_home(&f);
+	else
+		write_user_dirs(&f);
 	write_button_layout(&f);
 }
 
@@ -381,9 +403,9 @@ static void run_init(void)
 }
 
 /* pid 1 of the container: sets it up, says so on status, then becomes the init. */
-static void run_container(const struct sys_env *env, const struct start_spec *spec, int storage_fd, int status)
+static void run_container(const struct sys_env *env, const struct start_spec *spec, const struct storage_mounts *storage, int status)
 {
-	struct setup u = { env, spec, -1, storage_fd, 0 };
+	struct setup u = { env, spec, -1, storage, 0 };
 	if (enter_root(&u, status))
 		_exit(1);
 	write_inside(&u);
@@ -411,7 +433,7 @@ static int prepare_rootfs(const struct sys_env *env, const char *rootfs)
 }
 
 /* The first child: joins the cgroup's namespaces after the parent moved it, then forks pid 1. */
-static void run_namespace_child(const struct sys_env *env, const struct start_spec *spec, int storage_fd, int to_child,
+static void run_namespace_child(const struct sys_env *env, const struct start_spec *spec, const struct storage_mounts *storage, int to_child,
 				int from_child, int status)
 {
 	char c;
@@ -429,7 +451,7 @@ static void run_namespace_child(const struct sys_env *env, const struct start_sp
 		errno = 0; /* denied in host trials */
 	pid_t init = fork();
 	if (init == 0)
-		run_container(env, spec, storage_fd, status);
+		run_container(env, spec, storage, status);
 	write_all(from_child, &init, sizeof init);
 	_exit(init < 0);
 }
@@ -463,16 +485,16 @@ static int linux_start_init(const struct sys_env *env, const struct start_spec *
 	int to_child[2], from_child[2], status[2];
 	if (pipe2(to_child, O_CLOEXEC) || pipe2(from_child, O_CLOEXEC) || pipe2(status, O_CLOEXEC))
 		return -1;
-	int storage_fd = make_storage_mount(env, spec);
+	struct storage_mounts storage;
+	make_storage_mounts(env, spec, &storage);
 	pid_t child = fork();
 	if (child == 0) {
 		/* The parent's ends: kept open here, a failing parent would leave the child waiting forever. */
 		close(to_child[1]), close(from_child[0]), close(status[0]);
-		run_namespace_child(env, spec, storage_fd, to_child[0], from_child[1], status[1]);
+		run_namespace_child(env, spec, &storage, to_child[0], from_child[1], status[1]);
 	}
 	close(to_child[0]), close(from_child[1]), close(status[1]);
-	if (storage_fd >= 0)
-		close(storage_fd);
+	close_storage_mounts(&storage);
 	char c = 'G';
 	pid_t init = -1;
 	int failed = child < 0 || join_cgroup(env, spec->cgroup_dir, child) || write_all(to_child[1], &c, 1) ||

@@ -15,7 +15,7 @@ static void finds_who_owns_the_storage(void)
 static void builds_the_environment_with_overrides(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL };
 	const char *keys[] = { "LANG", "GDK_BACKEND" }, *values[] = { "pt_BR.UTF-8", "wayland" };
 	CHECK(!build_exec_env(&e, &in, keys, values, 2));
 	CHECK(e.count == 22);
@@ -50,7 +50,7 @@ static void builds_the_environment_with_overrides(void)
 static void points_programs_at_the_session(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL };
 	const char *keys[] = { "DISPLAY", "QT_QPA_PLATFORM" }, *values[] = { ":1", "xcb" };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK_STR(e.vars[7], "WAYLAND_DISPLAY=/run/pc-wayland/wayland-0");

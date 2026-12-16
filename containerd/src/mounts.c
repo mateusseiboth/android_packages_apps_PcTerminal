@@ -80,6 +80,11 @@ static void add_dev(struct plan *p, const struct plan_input *in)
 	}
 }
 
+void build_own_home_path(const char *media_root, unsigned user_id, const char *name, char *out, size_t cap)
+{
+	snprintf(out, cap, "%s/%u/linux/%s/home", media_root, user_id, name);
+}
+
 int build_mount_plan(const struct plan_input *in, struct mount_step *steps, int max)
 {
 	struct plan p = { steps, max, 0 };
@@ -101,9 +106,13 @@ int build_mount_plan(const struct plan_input *in, struct mount_step *steps, int 
 		x11->is_optional = 1;
 	snprintf(source, sizeof source, "%s/%u", in->media_root, in->user_id);
 	snprintf(target, sizeof target, "/home/%s", in->user);
-	struct mount_step *home = add(&p, MOUNT_STORAGE, source, target);
+	/* An own home takes the home's place and Android's storage goes to /mnt/android; otherwise the storage is the home. */
+	struct mount_step *home = add(&p, MOUNT_STORAGE, in->own_home ? in->own_home : source, target);
 	if (home)
 		home->is_optional = 1;
+	struct mount_step *android = in->own_home ? add(&p, MOUNT_STORAGE, source, ANDROID_STORAGE_TARGET) : NULL;
+	if (android)
+		android->is_optional = 1;
 	/* Android's fonts for CJK, emoji and every script, whatever the distro has: read-only, as their partitions. */
 	const char *const fonts[][2] = { { in->system_fonts, FONTS_ROOT "/system" }, { in->product_fonts, FONTS_ROOT "/product" } };
 	for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) {

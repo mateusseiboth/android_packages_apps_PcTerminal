@@ -436,10 +436,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     fun isNameTaken(name: String) = state.value.containers.any { it.name == name }
 
-    fun install(image: DistroImage, name: String) {
+    fun install(image: DistroImage, name: String, isOwnHome: Boolean = false) {
         state.update { it.copy(install = InstallState.Running(name, null)) }
         viewModelScope.launch(Dispatchers.IO) {
-            val outcome = installer.install(image, name, userName) { step ->
+            val outcome = installer.install(image, name, userName, isOwnHome) { step ->
                 state.update { it.copy(install = InstallState.Running(name, step)) }
             }
             when (outcome) {

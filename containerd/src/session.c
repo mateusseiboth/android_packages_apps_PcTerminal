@@ -170,6 +170,40 @@ static int has_wanted_locale(const struct session_target *t)
 	return !*locale || has_locale(t->root_fd, locale) || !has_locale_source(t->root_fd, locale);
 }
 
+/* Arch ships its keyring uninitialized: until `pacman-key --init` and `--populate` ran, every `pacman -S` fails
+ * on the signatures ("keyring is not writable", "required key missing"). Only root makes it, once, in its own
+ * home (the user's HOME of the session environment is Android's storage) and with the keyring folder private
+ * (gpg refuses a homedir others can read). The lock keeps a second start from running it twice while the first
+ * still waits for entropy. */
+static const char KEYRING_SCRIPT[] =
+	"exec 9>/run/pc-pacman-keyring.lock\n"
+	"command -v flock >/dev/null 2>&1 && { flock -n 9 || exit 0; }\n"
+	"export HOME=/root GNUPGHOME=/etc/pacman.d/gnupg\n"
+	"mkdir -p -m 700 \"$GNUPGHOME\" && chmod 700 \"$GNUPGHOME\" || exit 1\n"
+	"pacman-key --init && pacman-key --populate\n";
+
+static void build_pacman_keyring(struct command *c, program_paths paths)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, "%s", KEYRING_SCRIPT);
+}
+
+static int has_file(const struct session_target *t, const char *rel)
+{
+	int fd = open_in_root(t->root_fd, rel, O_PATH, 0);
+	if (fd >= 0)
+		close(fd);
+	return fd >= 0;
+}
+
+/* The keyring is made when its trust database and a public keyring exist (gpg 2.1 and later: pubring.kbx). */
+static int has_pacman_keyring(const struct session_target *t)
+{
+	return has_file(t, "etc/pacman.d/gnupg/trustdb.gpg") &&
+	       (has_file(t, "etc/pacman.d/gnupg/pubring.kbx") || has_file(t, "etc/pacman.d/gnupg/pubring.gpg"));
+}
+
 static void build_satellite(struct command *c, program_paths paths)
 {
 	add_arg(c, "%s", paths[0]);
@@ -314,6 +348,7 @@ struct piece {
  * systemd's user instance, which no container runs, and left alone it keeps a socket nobody answers. */
 static const struct piece PIECES[] = {
 	{ "locale", { "localedef" }, { { { "localedef" }, build_locale, 0 } }, NULL, 1, has_wanted_locale },
+	{ "pacman-keyring", { "pacman-key" }, { { { "sh", "pacman-key" }, build_pacman_keyring, 0 } }, NULL, 1, has_pacman_keyring },
 	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, NULL },
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
 	{ "flatpak-user-remote", { "flatpak" }, { { { "flatpak" }, build_flatpak_user_remote, 0 } }, NULL, 0, has_flatpak_user_remote },

@@ -25,9 +25,16 @@ class ContainerClient<F>(private val transport: Transport<F>) {
         (reply["containers"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.toContainer() }
     }
 
-    fun create(name: String, distro: String, release: String, user: String, source: F, onProgress: (Long, Long) -> Unit):
-        DaemonResult<Container> = request(
-            mapOf("cmd" to "create", "name" to name, "distro" to distro, "release" to release, "user" to user),
+    fun create(
+        name: String,
+        distro: String,
+        release: String,
+        user: String,
+        source: F,
+        isOwnHome: Boolean = false,
+        onProgress: (Long, Long) -> Unit,
+    ): DaemonResult<Container> = request(
+            mapOf("cmd" to "create", "name" to name, "distro" to distro, "release" to release, "user" to user, "own_home" to isOwnHome),
             fd = source,
             onEvent = { onProgress(it.long("bytes") ?: 0, it.long("files") ?: 0) },
         ) { reply -> reply.containerOf() }
@@ -189,6 +196,7 @@ private fun Map<*, *>.toContainer(): Container? {
         long("created") ?: 0,
         this["user"] as? String ?: "",
         ContainerState.fromCode(this["state"]),
+        this["own_home"] == true,
     )
 }
 

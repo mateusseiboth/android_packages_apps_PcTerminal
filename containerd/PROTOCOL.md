@@ -75,7 +75,12 @@ Extracts a rootfs into a new container. The client downloads and decompresses th
 passes an fd (a pipe or a file) that reads as a **plain, uncompressed tar** stream (the `rootfs.tar.xz` of
 images.linuxcontainers.org after xz decoding).
 
-`{"id":2,"cmd":"create","name":"debian","distro":"debian","release":"trixie","user":"mateus"}` + one fd
+`{"id":2,"cmd":"create","name":"debian","distro":"debian","release":"trixie","user":"mateus","own_home":false}` + one fd
+
+`own_home` (optional, default `false`) gives the container a home of its own: `/home/<user>` is the folder
+`linux/<name>/home` of the person's storage and Android's storage is mounted at `/mnt/android` (README, "Own home").
+Without it `/home/<user>` is Android's storage. The choice is kept in the container's `config.json`, shown as
+`"own_home"` in `list` and in every container reply, and cannot be changed afterwards.
 
 Events while reading: `{"id":2,"event":"progress","bytes":104857600,"files":2048}` (bytes of tar read so
 far, entries extracted), at most about every 250 ms.
@@ -121,7 +126,8 @@ stopped container succeeds. Errors: `not_found`.
 
 `{"id":5,"cmd":"delete","name":"debian"}` -> `{"id":5,"ok":true}`
 
-Stops the container if needed and removes it with its files. Errors: `not_found`, `io`.
+Stops the container if needed and removes it with its files. The `linux/<name>/home` folder of a container with an own
+home stays in the person's storage. Errors: `not_found`, `io`.
 
 ### `rename`
 
@@ -157,6 +163,7 @@ Default environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sb
 `DISPLAY=:0`, `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`,
 `PULSE_SERVER=unix:/run/user/<uid>/pulse/native`, `container=pc-containerd`, `FLATPAK_USER_DIR=/var/lib/flatpak-user`,
 `BROWSER=/run/pc-x11/bin/xdg-open` (links and files to Android, see the README's Session),
+`PC_STORAGE=/home/<user>` (where Android's files are: `/mnt/android` in a container with an own home, see the README's Own home),
 `XDG_CURRENT_DESKTOP=CapivaOS`,
 `XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:/var/lib/flatpak/exports/share:/run/pc-x11/share`,
 `XDG_DESKTOP_PORTAL_DIR=/run/pc-x11/share/xdg-desktop-portal/portals` (the bundle's portal backends, see the README's Session),
