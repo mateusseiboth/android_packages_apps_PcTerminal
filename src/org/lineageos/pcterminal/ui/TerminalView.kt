@@ -3,6 +3,7 @@ package org.lineageos.pcterminal.ui
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -15,8 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -113,7 +116,8 @@ fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shor
     LaunchedEffect(tab) { focus.requestFocus() }
     val isReaderOn = rememberIsAccessibilityEnabled()
     TerminalAnnouncements(tab, version, isReaderOn)
-    Box(modifier.fillMaxSize()) {
+    // The terminal's background under the caller's padding too, so the padding is no frame around it.
+    Box(Modifier.background(Color(palette.background)).then(modifier).fillMaxSize()) {
         TerminalCanvas(tab, state, version, isReaderOn, paint, metrics, palette, focus, keys, keyboard, mouse, onSize)
         TerminalScrollbar(state, version, Modifier.align(Alignment.CenterEnd))
         TerminalMenu(state, onClose = { focus.requestFocus() })
@@ -135,9 +139,12 @@ private fun TerminalCanvas(
     mouse: MouseHandler,
     onSize: (Int, Int) -> Unit,
 ) {
+    // Clipped: drawSnapshot fills the background with drawColor, which covers the whole clip, and a Canvas
+    // does not clip to its own bounds, so the fill would hide the tab strip above the terminal.
     Canvas(
         Modifier
             .fillMaxSize()
+            .clipToBounds()
             .then(if (isReaderOn) Modifier.terminalSemantics(tab, version, state.scrollOffset) else Modifier)
             .onSizeChanged { size ->
                 val rows = (size.height / metrics.height).toInt().coerceAtLeast(1)
