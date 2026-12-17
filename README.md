@@ -31,8 +31,9 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
 - **USB devices and drives**: the USB button (or **USB devices** on the first page) lists what is plugged in. Share
   a device with a container (flashrom with a CH341A, Arduino and phone flashing tools reach it through libusb) or
   give a whole drive to a container (`fdisk`, `dd`, formatting), and take it back (see USB devices and drives).
-- Keys: Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown and Ctrl+PageUp switch tabs,
-  Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+Shift+A select all, Shift+PageUp/PageDown or the mouse wheel
+- Keys: Ctrl+Shift+T new tab, Ctrl+Shift+W close tab, Ctrl+Tab / Ctrl+PageDown and Ctrl+PageUp switch tabs
+  (also Shift+Left and Shift+Right, as in Yakuake, when turned on in Settings, the gear button: off by default, so
+  programs in the terminal get those keys), Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+Shift+A select all, Shift+PageUp/PageDown or the mouse wheel
   scroll back. A scroll bar on the right edge shows where the view is in the scrollback: drag its thumb, or click
   the track above or below it to scroll a page. It is hidden when there is no scrollback and on the alternate
   screen. Dead keys (ABNT2 accents) compose.
@@ -524,6 +525,9 @@ characters) when it is drawn or copied. `MouseEncoder` writes the X10 and SGR mo
 menu and `TerminalClipboard` uses Android's `ClipboardManager`.
 
 The app runs as `android.uid.system` (platform signed, privileged) because pc-containerd only answers that uid.
+
+Settings: the gear button opens the app's own settings (`ui/SettingsPage.kt`), kept in the `settings` shared
+preferences. For now one switch: Shift+Left and Shift+Right as tab keys (`SHIFT_TAB_SHORTCUTS` in `ui/Keys.kt`).
 
 Terminal apps: a Linux app whose desktop entry says `Terminal=true` (htop, vim, mc) opens from the launcher in a new
 tab. The compositor starts `RunActivity`, an alias of `MainActivity` guarded by the signature permission

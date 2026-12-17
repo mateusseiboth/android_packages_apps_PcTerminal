@@ -89,7 +89,13 @@ private val VIEW_SHORTCUTS: Map<Shortcut, (TerminalViewState) -> Unit> = mapOf(
  * session, the mouse to [MouseHandler], the right button's menu is [TerminalMenu].
  */
 @Composable
-fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shortcut) -> Unit, modifier: Modifier = Modifier) {
+fun TerminalView(
+    tab: TerminalTab,
+    isShiftArrowsSwitchingTabs: Boolean,
+    onSize: (Int, Int) -> Unit,
+    onShortcut: (Shortcut) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val version by tab.version.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val paint = remember(density) {
@@ -109,8 +115,9 @@ fun TerminalView(tab: TerminalTab, onSize: (Int, Int) -> Unit, onShortcut: (Shor
     val doubleClickMs = LocalViewConfiguration.current.doubleTapTimeoutMillis
     val mouse = remember(state, metrics, doubleClickMs) { MouseHandler(state, metrics, doubleClickMs) }
     val currentOnShortcut by rememberUpdatedState(onShortcut)
+    val currentIsShiftArrowsSwitchingTabs by rememberUpdatedState(isShiftArrowsSwitchingTabs)
     val keys = remember(state) {
-        KeyHandler { shortcut -> VIEW_SHORTCUTS[shortcut]?.invoke(state) ?: currentOnShortcut(shortcut) }
+        KeyHandler({ currentIsShiftArrowsSwitchingTabs }) { shortcut -> VIEW_SHORTCUTS[shortcut]?.invoke(state) ?: currentOnShortcut(shortcut) }
     }
     val keyboard = remember(tab) { SoftKeyboard() }
     LaunchedEffect(tab) { focus.requestFocus() }

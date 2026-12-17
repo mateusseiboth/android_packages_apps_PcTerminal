@@ -103,4 +103,9 @@
     <string name="feature_kvm_missing">This PC has no KVM.</string>
     <string name="feature_vpn">Containers use the VPN</string>
     <string name="feature_screen_reader">Start Orca with each container</string>
+
+    <string name="action_settings">Settings</string>
+    <string name="settings_title">Settings</string>
+    <string name="setting_shift_arrows">Shift+Left and Shift+Right switch tabs</string>
+    <string name="setting_shift_arrows_hint">When on, programs in the terminal no longer get these keys.</string>
 </resources>

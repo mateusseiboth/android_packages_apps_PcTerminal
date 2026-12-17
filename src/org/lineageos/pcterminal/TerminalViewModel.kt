@@ -1,6 +1,7 @@
 package org.lineageos.pcterminal
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -36,7 +37,7 @@ import org.lineageos.pcterminal.core.UsbDevice
 import org.lineageos.pcterminal.core.UsbDisk
 import org.lineageos.pcterminal.core.valueOrNull
 
-enum class Page { LOADING, PICKER, INSTALL, MANAGE, DEVICES, TERMINAL }
+enum class Page { LOADING, PICKER, INSTALL, MANAGE, DEVICES, SETTINGS, TERMINAL }
 
 sealed interface Catalog {
     data object Loading : Catalog
@@ -70,6 +71,8 @@ data class TerminalUi(
     val usbDisks: List<UsbDisk> = emptyList(),
     val features: Features? = null,
     val backup: BackupState? = null,
+    /** Shift+Left and Shift+Right switch tabs (Settings page); off, programs in the terminal get them. */
+    val isShiftArrowsSwitchingTabs: Boolean = false,
 )
 
 /** The tab of the Android shell: no container can have this name (they are lower case). */
@@ -77,10 +80,14 @@ const val ANDROID_SHELL = "Android"
 
 /** The containers, the open shells and the install, for one window. */
 class TerminalViewModel(application: Application) : AndroidViewModel(application) {
+    private val settings = application.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
     private val state = MutableStateFlow(
-        TerminalUi(canOpenAndroidShell = runCatching {
-            application.getSystemService(UserManager::class.java)?.isAdminUser == true
-        }.getOrDefault(false))
+        TerminalUi(
+            canOpenAndroidShell = runCatching {
+                application.getSystemService(UserManager::class.java)?.isAdminUser == true
+            }.getOrDefault(false),
+            isShiftArrowsSwitchingTabs = settings.getBoolean(KEY_SHIFT_ARROWS_SWITCH_TABS, false),
+        )
     )
     val ui: StateFlow<TerminalUi> = state
     private val installer = Installer(application.cacheDir)
@@ -128,6 +135,13 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     fun onBack() = show(if (state.value.tabs.items.isEmpty()) Page.PICKER else Page.TERMINAL)
 
     fun onErrorShown() = state.update { it.copy(error = null) }
+
+    // ---- settings ------------------------------------------------------------------------
+
+    fun setShiftArrowsSwitchingTabs(isOn: Boolean) {
+        settings.edit().putBoolean(KEY_SHIFT_ARROWS_SWITCH_TABS, isOn).apply()
+        state.update { it.copy(isShiftArrowsSwitchingTabs = isOn) }
+    }
 
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) { reloadContainers() }
@@ -471,3 +485,5 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
 private const val COMPOSITOR_PACKAGE = "org.lineageos.pcwayland"
 private const val COMPOSITOR_SERVICE = "org.lineageos.pcwayland.CompositorService"
+private const val SETTINGS_PREFS = "settings"
+private const val KEY_SHIFT_ARROWS_SWITCH_TABS = "shift_arrows_switch_tabs"
