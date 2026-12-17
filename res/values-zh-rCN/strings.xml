@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">终端</string>
+    <string name="terminal_view_label">终端</string>
+    <string name="terminal_space">空格</string>
+
+    <string name="action_open">打开终端</string>
+    <string name="action_open_root">以 root 身份打开</string>
+    <string name="action_start">启动</string>
+    <string name="action_stop">停止</string>
+    <string name="action_rename">重命名</string>
+    <string name="action_delete">删除</string>
+    <string name="action_install">安装发行版</string>
+    <string name="action_manage">管理容器</string>
+    <string name="action_android_shell">Android Shell</string>
+    <string name="action_new_tab">新建标签页</string>
+    <string name="action_close_tab">关闭标签页</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_back">返回</string>
+    <string name="action_retry">重试</string>
+    <string name="action_ok">确定</string>
+
+    <string name="menu_copy">复制</string>
+    <string name="menu_paste">粘贴</string>
+    <string name="menu_select_all">全选</string>
+    <string name="keys_copy">Ctrl+Shift+C</string>
+    <string name="keys_paste">Ctrl+Shift+V</string>
+    <string name="keys_select_all">Ctrl+Shift+A</string>
+
+    <string name="tab_root">%1$s (root)</string>
+    <string name="state_running">运行中</string>
+    <string name="state_stopped">已停止</string>
+    <string name="container_summary">%1$s %2$s，%3$s</string>
+
+    <string name="picker_title">选择容器</string>
+    <string name="manage_title">容器</string>
+    <string name="manage_empty">尚无容器。请先安装一个发行版。</string>
+
+    <string name="stats_memory">内存：%1$s</string>
+    <string name="stats_cpu">CPU：%1$s</string>
+    <string name="stats_processes">进程数：%1$d</string>
+    <string name="stats_disk">磁盘：%1$s</string>
+
+    <string name="delete_title">要删除 %1$s 吗？</string>
+    <string name="delete_text">容器及其内部文件将被移除，你存储文件夹中的文件会保留。</string>
+    <string name="rename_title">重命名 %1$s</string>
+
+    <string name="install_title">安装发行版</string>
+    <string name="install_loading">正在加载发行版列表</string>
+    <string name="install_list_failed">无法加载列表，请检查网络连接后重试。</string>
+    <string name="install_chosen">%1$s %2$s</string>
+    <string name="install_name_label">容器名称</string>
+    <string name="install_own_home_label">独立主文件夹</string>
+    <string name="install_own_home_hint">关闭：主目录即你的 Android 文件目录。开启：容器使用独立主目录，Android 文件位于 /mnt/android；在 Android 中该主目录位于 linux/%1$s/home。</string>
+    <string name="install_button">安装</string>
+    <string name="install_downloading">正在下载：%1$s / %2$s</string>
+    <string name="install_checking">正在校验下载文件</string>
+    <string name="install_extracting">正在安装：%1$s 个文件</string>
+    <string name="install_failed_download">下载失败，请检查网络连接后重试。</string>
+    <string name="install_failed_checksum">下载的文件已损坏，请重试。</string>
+    <string name="install_failed_space">存储空间不足，请清理部分空间后重试。</string>
+    <string name="install_failed_archive">无法安装此镜像，请选择其他版本。</string>
+
+    <string name="error_unreachable">容器服务未运行，请重启电脑后重试。</string>
+    <string name="error_start">容器未能启动，请重试或重启电脑。</string>
+    <string name="error_exec">未能打开终端，请重试。</string>
+    <string name="error_running">请先停止该容器。</string>
+    <string name="error_exists">该名称已被使用，请换一个名称。</string>
+    <string name="error_bad_name">只能使用小写字母、数字和连字符。</string>
+    <string name="error_generic">出现错误，请重试。</string>
+    <string name="action_devices">USB 设备</string>
+    <string name="action_share_with">共享给 %1$s</string>
+    <string name="action_stop_sharing">停止共享</string>
+    <string name="action_give_disk">分配给 %1$s</string>
+    <string name="action_give_back">交还给 Android</string>
+    <string name="devices_title">USB 设备和磁盘</string>
+    <string name="devices_no_containers">请先安装一个发行版，才能与其共享设备。</string>
+    <string name="devices_usb_heading">设备</string>
+    <string name="devices_empty">未连接 USB 设备。</string>
+    <string name="devices_drives_heading">磁盘</string>
+    <string name="devices_drives_empty">未连接 USB 磁盘。</string>
+    <string name="device_ids">%1$s，USB %2$d/%3$d</string>
+    <string name="device_shared">已共享给 %1$s。</string>
+    <string name="device_android_drive">Android 正在使用此磁盘。请在“磁盘”下方将其分配给 Linux。</string>
+    <string name="disk_summary">%1$s，%2$s</string>
+    <string name="disk_partitions">分区：%1$s</string>
+    <string name="disk_android">已在 Android 中挂载。分配给 Linux 时会先卸载。</string>
+    <string name="disk_held">整块磁盘已分配给 %1$s。</string>
+    <string name="error_no_device">设备已断开，请重新插拔。</string>
+    <string name="error_busy">仍在使用中。请在容器中卸载该磁盘，或关闭占用它的程序后重试。</string>
+    <string name="error_share">无法共享该设备，请重试。</string>
+    <string name="error_unmount">Android 无法释放该磁盘，请关闭使用它的应用后重试。</string>
+    <string name="action_backup">备份</string>
+    <string name="action_restore">恢复备份</string>
+    <string name="backup_running_title">正在备份 %1$s</string>
+    <string name="restore_running_title">正在恢复备份</string>
+    <string name="backup_progress">已完成 %1$s，共 %2$d 个文件。</string>
+    <string name="restore_title">恢复后的容器名称</string>
+    <string name="error_bad_archive">此文件不是有效的容器备份。</string>
+    <string name="features_heading">Linux 功能</string>
+    <string name="feature_gamepads">在容器中使用游戏手柄</string>
+    <string name="feature_kvm">为模拟器和虚拟机启用 KVM</string>
+    <string name="feature_kvm_missing">此电脑不支持 KVM。</string>
+    <string name="feature_vpn">容器使用 VPN</string>
+    <string name="feature_screen_reader">随每个容器启动 Orca 屏幕阅读器</string>
+</resources>
