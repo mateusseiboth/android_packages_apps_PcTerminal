@@ -37,6 +37,11 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   scroll back. A scroll bar on the right edge shows where the view is in the scrollback: drag its thumb, or click
   the track above or below it to scroll a page. It is hidden when there is no scrollback and on the alternate
   screen. Dead keys (ABNT2 accents) compose.
+- Drop-down: F12 brings the window down along the top of the screen (full width, half the height) and sends it
+  back, as Yakuake does. It sends the window back only when the terminal is already the front task (focused
+  for half a second or more, since the key's own launch also brings it forward); a window behind others comes
+  forward. Meta+F12 when the system or another shortcut already has F12; change or remove the key in Android's
+  keyboard shortcut settings.
 - Mouse: drag to select (double click a word, triple click a line); the selection stays on its text while
   output scrolls. The right button opens a menu with Copy, Paste and Select all; the middle button pastes the
   last selection (the clipboard when nothing was selected yet), as X11's primary selection does. Selecting
@@ -525,6 +530,13 @@ characters) when it is drawn or copied. `MouseEncoder` writes the X10 and SGR mo
 menu and `TerminalClipboard` uses Android's `ClipboardManager`.
 
 The app runs as `android.uid.system` (platform signed, privileged) because pc-containerd only answers that uid.
+
+Drop-down mode (`DropDown.kt`): at its first start the app registers a custom input gesture
+(`InputManager.addCustomInputGesture`, F12, or Meta+F12 when F12 is refused) that starts `RunActivity`, once, so
+a change made in Android's settings stays. That launch comes with `ACTION_MAIN`, which `runRequested` ignores,
+and `MainActivity` takes it as the toggle: a focused window goes to the back (`moveTaskToBack`), any other comes
+to the front and `AppTask.moveTaskTo` lays it along the top of the display, inside the system bars
+(`placeDropDown` in `core/`). The window keeps its caption bar.
 
 Settings: the gear button opens the app's own settings (`ui/SettingsPage.kt`), kept in the `settings` shared
 preferences. For now one switch: Shift+Left and Shift+Right as tab keys (`SHIFT_TAB_SHORTCUTS` in `ui/Keys.kt`).
