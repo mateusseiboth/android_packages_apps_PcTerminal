@@ -223,7 +223,7 @@ How it runs:
   starts the container, runs one `sh` script as the container's root (the same text the session's piece runs, built
   by `build_base_script`) and waits for it; the progress page says "Installing sound and graphics". The script logs
   to `/var/log/pc-base-packages.log` in the container.
-- **Without a network, or when it fails**, the container is still created and works. The app says so, and the
+- **Without a network, or when it fails**, the container is still created and works. The shell opens as usual, a note says so, and the
   container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
   script in the background, once at each start of the container, until it works (it removes the file and writes
   `base-packages.done`). A second run is skipped while one still runs.

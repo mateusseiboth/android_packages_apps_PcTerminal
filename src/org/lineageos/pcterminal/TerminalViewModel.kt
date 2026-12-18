@@ -451,16 +451,16 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     /**
      * The container exists: sound and graphics go in, as a step of the install. When that fails the container is
-     * still made and works; the daemon retries at its next starts, and the person is told.
+     * still made and works and its shell opens; the daemon retries at its next starts, and the person is told.
      */
     private fun finishInstall(name: String) {
         state.update { it.copy(install = InstallState.Running(name, InstallStep.Provisioning)) }
         val result = provisionNow(name)
         state.update { it.copy(install = null) }
         reloadContainers()
-        if (result is DaemonResult.Ok) return openShell(name, asRoot = false)
-        show(Page.PICKER)
-        state.update { it.copy(error = ContainerError.PROVISION_FAILED) }
+        // A normal creation: the shell opens, and the note is a dialog over it (TerminalPage shows the error).
+        if (result is DaemonResult.Failed) state.update { it.copy(error = ContainerError.PROVISION_FAILED) }
+        openShell(name, asRoot = false)
     }
 
     private fun provisionNow(name: String): DaemonResult<Unit> {
