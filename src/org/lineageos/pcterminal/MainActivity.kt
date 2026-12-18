@@ -27,6 +27,22 @@ class MainActivity : ComponentActivity() {
         runRequested(intent)
     }
 
+    // PcWayland opens the window of an app typed in a tab on this window's display, while this window has the focus.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        TerminalDisplay.report(this, if (hasFocus) display.displayId else null)
+    }
+
+    override fun onMovedToDisplay(displayId: Int, config: Configuration) {
+        super.onMovedToDisplay(displayId, config)
+        if (hasWindowFocus()) TerminalDisplay.report(this, displayId)
+    }
+
+    override fun onDestroy() {
+        TerminalDisplay.report(this, null)
+        super.onDestroy()
+    }
+
     // Only through RunActivity, which only the system's apps may start: MainActivity itself is exported for
     // the launcher, and a command from any app must not run in a container.
     private fun runRequested(intent: Intent) {

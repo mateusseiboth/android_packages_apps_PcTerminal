@@ -13,6 +13,9 @@
     <!-- vold lets go of a USB drive before a container gets the whole disk, and mounts it again afterwards. -->
     <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
 
+    <!-- PcWayland opens the window of an app typed here on the display of this window (TerminalDisplay). -->
+    <uses-permission android:name="org.lineageos.pcwayland.permission.TERMINAL_DISPLAY" />
+
     <!-- Running a command in a new tab (RunActivity): the compositor's launcher entries of Linux apps made for a
          terminal. Signature only: a command from any other app must not run in a container. -->
     <permission
