@@ -85,7 +85,9 @@ Without it `/home/<user>` is Android's storage. The choice is kept in the contai
 Events while reading: `{"id":2,"event":"progress","bytes":104857600,"files":2048}` (bytes of tar read so
 far, entries extracted), at most about every 250 ms.
 
-Reply: `{"id":2,"ok":true,"container":{...same fields as in list...}}`. The container is stopped.
+Reply: `{"id":2,"ok":true,"container":{...same fields as in list...}}`. The container is stopped. A distribution
+that has a package table (`containerd/src/basepkgs.c`) is left with `/var/lib/pc-containerd/base-packages.todo`, so
+`provision` (below) installs sound and graphics next, and every start retries it until it works.
 
 On failure nothing is left behind. Errors: `bad_name`, `bad_user`, `exists`, `no_fd`, `bad_archive`,
 `no_space`, `io`.
@@ -101,6 +103,19 @@ container's `/etc/resolv.conf`, also when the container already runs (the networ
 file is left as it is. `vpn_net_id` and `vpn_dns` (optional) name the active VPN: its netd network id (0 for none, at most 65535)
 and its name servers; with them the VPN policy is applied first (see `network`) and, when the containers follow the VPN now, `vpn_dns`
 takes the place of `dns` in the file. Without `vpn_net_id` the policy stays as it was. Starting a running container succeeds and only starts the session pieces that are not running. Errors: `not_found`, `start_failed`, `bad_request`.
+
+### `provision`
+
+`{"id":4,"cmd":"provision","name":"debian","dns":["192.168.1.1"]}` -> `{"id":4,"ok":true,"state":"running"}`
+
+Installs the sound and graphics packages of the container's distribution (README, "Sound and graphics"): PipeWire with
+its PulseAudio server, and Mesa's OpenGL, Vulkan and VA-API drivers. Starts the container when it is stopped (`dns`,
+`vpn_net_id` and `vpn_dns` as in `start`), runs the package manager as the container's root, and answers when it ends,
+which takes minutes: the connection stays quiet meanwhile and at most half an hour. On success the pending file is gone,
+the session starts (so PipeWire runs) and the reply is as `start`'s. It also works, and runs again, on a container
+that is not pending. A distribution without a table answers ok and changes nothing. Errors: `not_found`,
+`start_failed`, `bad_request`, `provision_failed` (the packages could not be installed: no network, a repository
+that does not answer; the log is `/var/log/pc-base-packages.log` in the container).
 
 ### `network`
 
@@ -462,6 +477,7 @@ gives the volumes back to vold afterwards. Errors: `not_found`, `busy`, `share_f
 | `no_space` | the disk is full |
 | `start_failed` | the container could not be started |
 | `exec_failed` | the command could not be run |
+| `provision_failed` | the sound and graphics packages could not be installed |
 | `no_icon` | the app has no icon file |
 | `not_running` | the container must be running |
 | `no_device` | no such USB device or disk |

@@ -161,6 +161,10 @@ private fun InstallProgress(running: InstallState.Running) {
                 Text(stringResource(R.string.install_extracting, step.files.toString()))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+            InstallStep.Provisioning -> {
+                Text(stringResource(R.string.install_provisioning))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
             null -> LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }

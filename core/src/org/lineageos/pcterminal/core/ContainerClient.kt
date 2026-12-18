@@ -47,6 +47,13 @@ class ContainerClient<F>(private val transport: Transport<F>) {
     fun network(dns: List<String>, vpn: VpnNetwork): DaemonResult<Unit> =
         request(mapOf("cmd" to "network") + dnsMembers(dns, vpn)) { }
 
+    /**
+     * Installs the sound and graphics packages (README, "Sound and graphics"), starting the container when it is
+     * stopped. Blocks until they are in or the daemon gives up, which takes minutes.
+     */
+    fun provision(name: String, dns: List<String>, vpn: VpnNetwork? = null): DaemonResult<Unit> =
+        request(mapOf("cmd" to "provision", "name" to name) + dnsMembers(dns, vpn)) { }
+
     fun features(update: FeaturesUpdate = FeaturesUpdate()): DaemonResult<Features> {
         val members = listOfNotNull(
             update.isGamepads?.let { "gamepads" to it },

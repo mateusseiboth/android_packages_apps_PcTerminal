@@ -463,6 +463,16 @@ static const char *extract_rootfs(struct request *q, const struct container *c)
 	return error;
 }
 
+/* The sound and graphics packages are pending (basepkgs.h) until the first install works. */
+static void mark_new_container(struct request *q, const struct container *c)
+{
+	struct session_target t = { .env = q->s->env, .ops = q->s->ops, .root_fd = open_rootfs(q, c), .id_base = c->id_base, .distro = c->distro };
+	if (t.root_fd < 0)
+		return;
+	mark_base_packages(&t);
+	close(t.root_fd);
+}
+
 static const char *handle_create(struct request *q)
 {
 	struct container c, existing;
@@ -481,6 +491,7 @@ static const char *handle_create(struct request *q)
 	}
 	if (c.own_home)
 		prepare_own_home(q, &c);
+	mark_new_container(q, &c);
 	send_container(q, &c);
 	return NULL;
 }
@@ -803,30 +814,38 @@ static const char *read_exec(struct request *q, const struct container *c, struc
 	return error ? error : read_env(q, x);
 }
 
-/* The bus, sound and X11 of the container's user (session.h); what runs already is left alone. Host trials
- * map only container root, so the user's programs cannot run there. With applies_settings (a container that
- * just started, or new settings) Android's time zone and appearance are written too. */
-static void start_user_session(struct request *q, const struct container *c, int applies_settings)
+/* What the session helpers (session.h) need of a running container. root_fd is the caller's to close, when it is
+ * not negative. False when the rootfs or the init cannot be had, or the environment does not fit. */
+static int build_session_target(struct request *q, const struct container *c, struct session_target *t)
 {
 	static struct exec_request x;
-	char cgroup_dir[PATH_MAX];
-	if (q->s->env->is_rootless)
-		return;
+	static char cgroup_dir[PATH_MAX];
 	set_account(&x, c, 0);
 	read_shell(q, c, &x);
 	read_exec_settings(q, c, &x);
 	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage };
 	int root = open_rootfs(q, c);
 	build_cgroup_path(q, c->name, cgroup_dir, sizeof cgroup_dir);
-	struct session_target t = { q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
-				    c->name, &x.settings };
-	if (root >= 0 && t.init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0)) {
+	*t = (struct session_target){ q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
+				      c->name, &x.settings, c->distro };
+	return root >= 0 && t->init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0);
+}
+
+/* The bus, sound and X11 of the container's user (session.h); what runs already is left alone. Host trials
+ * map only container root, so the user's programs cannot run there. With applies_settings (a container that
+ * just started, or new settings) Android's time zone and appearance are written too. */
+static void start_user_session(struct request *q, const struct container *c, int applies_settings)
+{
+	struct session_target t;
+	if (q->s->env->is_rootless)
+		return;
+	if (build_session_target(q, c, &t)) {
 		start_session(&t);
 		if (applies_settings)
 			apply_settings(&t);
 	}
-	if (root >= 0)
-		close(root);
+	if (t.root_fd >= 0)
+		close(t.root_fd);
 }
 
 static void send_exec_reply(const struct request *q, int pid, int pty)
@@ -837,6 +856,34 @@ static void send_exec_reply(const struct request *q, int pid, int pty)
 	if (pty >= 0)
 		jw_key_bool(&w, "fd", 1);
 	send_reply(q, &w, pty);
+}
+
+/* Installs the sound and graphics packages (basepkgs.h), starting the container when it is stopped, and answers when
+ * they are in: at the end of a creation, and for a container made before they were. The session follows, so PipeWire
+ * runs at once. */
+static const char *handle_provision(struct request *q)
+{
+	struct container c;
+	struct session_target t;
+	char text[512];
+	const char *resolv = NULL;
+	const char *error = find_named(q, "name", &c);
+	int is_new = !error && find_running_init(q, c.name) < 0;
+	error = error ? error : build_resolv(q, text, sizeof text, &resolv);
+	if (is_new && !error)
+		error = start_container(q, &c, resolv);
+	if (error)
+		return error;
+	if (!is_new)
+		refresh_resolv(q, &c, resolv);
+	int is_installed = build_session_target(q, &c, &t) && !install_base_packages(&t);
+	if (t.root_fd >= 0)
+		close(t.root_fd);
+	if (!is_installed)
+		return fail(q, "provision_failed", "the sound and graphics packages could not be installed");
+	start_user_session(q, &c, is_new);
+	send_state(q, "running");
+	return NULL;
 }
 
 static const char *handle_exec(struct request *q)
@@ -1750,7 +1797,7 @@ static const struct {
 	const char *(*handle)(struct request *);
 } HANDLERS[] = {
 	{ "version", handle_version }, { "list", handle_list },	    { "create", handle_create }, { "start", handle_start },
-	{ "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
+	{ "provision", handle_provision }, { "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
 	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
 	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill },

@@ -1,0 +1,146 @@
+#define _GNU_SOURCE
+#include "basepkgs.h"
+
+#include <stdio.h>
+#include <string.h>
+
+struct base_profile {
+	const char *prepare;  /* shell, before the first package command; may be empty */
+	const char *refresh;  /* the package lists (and, on Arch, the system: partial upgrades are not supported) */
+	const char *install;  /* the install command, no questions asked, ending where the package names go */
+	const char *core;     /* sound: all of it or the run fails */
+	const char *optional; /* Mesa and the media drivers: what the repositories do not have is skipped */
+};
+
+/* ---- the package managers ------------------------------------------------------------------- */
+
+/* Arch ships its keyring uninitialized (session.c, "pacman-keyring"): the same lock and the same test. */
+#define PACMAN_KEYRING                                                                                         \
+	"( command -v flock >/dev/null 2>&1 && flock 8\n"                                                      \
+	"  export GNUPGHOME=/etc/pacman.d/gnupg\n"                                                             \
+	"  [ -f $GNUPGHOME/trustdb.gpg ] && [ -f $GNUPGHOME/pubring.kbx ] && exit 0\n"                         \
+	"  mkdir -p -m 700 $GNUPGHOME && chmod 700 $GNUPGHOME && pacman-key --init && pacman-key --populate\n" \
+	") 8>/run/pc-pacman-keyring.lock || exit 1\n"
+
+/*
+ * Mesa for the host's GPU families, which a container cannot know in advance (the PC can be an Intel laptop, an
+ * AMD desktop, a Nvidia card or a virtual machine, and a container moves with the person's backups): every
+ * common driver is installed, a few megabytes each besides the shared LLVM. OpenGL and EGL are Mesa's
+ * Gallium/DRI drivers (iris, crocus, radeonsi, r600, nouveau, virgl, llvmpipe as the fallback); Vulkan is anv
+ * and hasvk (Intel), radv (AMD), nvk (Nvidia), venus (virtual machines) and lavapipe; VA-API is Mesa's for AMD
+ * and Nvidia, intel-media-driver for Broadwell and newer Intel and i965 for the older ones.
+ */
+
+static const struct base_profile APT = {
+	"export DEBIAN_FRONTEND=noninteractive",
+	"apt-get update",
+	"apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold",
+	"pipewire pipewire-pulse wireplumber",
+	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
+	"libegl1 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver",
+};
+
+static const struct base_profile DNF = {
+	"",
+	"dnf -y makecache",
+	"dnf -y --setopt=install_weak_deps=False install",
+	"pipewire pipewire-pulseaudio wireplumber",
+	"pipewire-alsa pulseaudio-libs mesa-dri-drivers mesa-libEGL mesa-libgbm mesa-libGL libwayland-egl "
+	"mesa-vulkan-drivers mesa-va-drivers libva-intel-media-driver intel-media-driver libva-intel-driver",
+};
+
+static const struct base_profile PACMAN = {
+	PACMAN_KEYRING,
+	"pacman -Syu --noconfirm",
+	"pacman -S --needed --noconfirm",
+	"pipewire pipewire-pulse wireplumber",
+	"pipewire-alsa libpulse mesa vulkan-intel vulkan-radeon vulkan-nouveau vulkan-swrast vulkan-virtio "
+	"intel-media-driver libva-intel-driver",
+};
+
+static const struct base_profile APK = {
+	"",
+	"apk update",
+	"apk add",
+	"pipewire pipewire-pulse wireplumber",
+	"pipewire-alsa libpulse mesa-dri-gallium mesa-egl mesa-gbm mesa-gl wayland-libs-egl mesa-vulkan-intel "
+	"mesa-vulkan-ati mesa-vulkan-nouveau mesa-vulkan-swrast mesa-vulkan-virtio mesa-va-gallium intel-media-driver "
+	"libva-intel-driver",
+};
+
+static const struct base_profile ZYPPER = {
+	"",
+	"zypper -n --gpg-auto-import-keys refresh",
+	"zypper -n --gpg-auto-import-keys install --no-recommends",
+	"pipewire pipewire-pulseaudio wireplumber",
+	"pipewire-alsa libpulse0 Mesa-dri Mesa-libEGL1 Mesa-libGL1 libgbm1 libwayland-egl1 libvulkan_intel "
+	"libvulkan_radeon libvulkan_nouveau libvulkan_virtio libvulkan_lvp Mesa-gallium Mesa-libva intel-media-driver "
+	"libva-intel-driver",
+};
+
+/* Void is not checked against its repository: the sound packages are the ones its handbook names. */
+static const struct base_profile XBPS = {
+	"",
+	"xbps-install -Sy",
+	"xbps-install -y",
+	"pipewire wireplumber",
+	"libpulse alsa-pipewire mesa-dri libEGL libgbm libGL mesa-vulkan-intel mesa-vulkan-radeon mesa-vulkan-lvp "
+	"mesa-vaapi intel-media-driver libva-intel-driver",
+};
+
+/* ---- the distributions ---------------------------------------------------------------------- */
+
+/* The names of images.linuxcontainers.org. The rest of its list (NixOS, OpenWrt, Slackware, BusyBox, ALT Linux,
+ * Plamo) have no table: their packages are not these, and the container is left as it came. */
+static const struct {
+	const char *distro;
+	const struct base_profile *profile;
+} PROFILES[] = {
+	{ "debian", &APT },       { "ubuntu", &APT },       { "mint", &APT },       { "kali", &APT },
+	{ "devuan", &APT },       { "fedora", &DNF },       { "centos", &DNF },     { "almalinux", &DNF },
+	{ "rockylinux", &DNF },   { "oracle", &DNF },       { "openeuler", &DNF },  { "amazonlinux", &DNF },
+	{ "archlinux", &PACMAN }, { "cachyos", &PACMAN },   { "alpine", &APK },     { "opensuse", &ZYPPER },
+	{ "voidlinux", &XBPS },
+};
+
+const struct base_profile *find_base_profile(const char *distro)
+{
+	for (size_t i = 0; distro && i < sizeof PROFILES / sizeof *PROFILES; i++)
+		if (!strcmp(PROFILES[i].distro, distro))
+			return PROFILES[i].profile;
+	return NULL;
+}
+
+/* ---- the script ----------------------------------------------------------------------------- */
+
+/* Blocking for a request that waits, a quick give-up for the start's background run, which also tries once per
+ * start (/run is the container's own tmpfs: it is empty at every start). */
+static const char *const LOCKS[] = {
+	"command -v flock >/dev/null 2>&1 && { flock -n 9 || exit 0; }\n"
+	"[ -e /run/pc-base-packages.tried ] && exit 0\n"
+	": > /run/pc-base-packages.tried\n",
+	"command -v flock >/dev/null 2>&1 && flock 9\n",
+};
+
+/* The optional packages go all together first, then one by one when the repository lacks a name (apt and dnf
+ * refuse the whole transaction for one unknown package). */
+int build_base_script(const struct base_profile *p, int is_waited, char *out, size_t cap)
+{
+	int n = snprintf(out, cap,
+			 "mkdir -p /var/log /var/lib/pc-containerd /run\n"
+			 "exec >/var/log/pc-base-packages.log 2>&1\n"
+			 "set -x\n"
+			 "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "exec 9>/run/pc-base-packages.lock\n"
+			 "%s"
+			 "rm -f /" BASE_DONE "\n"
+			 "%s\n"
+			 "%s || exit 1\n"
+			 "%s %s || exit 1\n"
+			 "%s %s || for p in %s; do %s $p || echo \"not installed: $p\"; done\n"
+			 "rm -f /" BASE_TODO "\n"
+			 ": > /" BASE_DONE "\n",
+			 LOCKS[!!is_waited], p->prepare, p->refresh, p->install, p->core, p->install, p->optional, p->optional,
+			 p->install);
+	return n < 0 || (size_t)n >= cap ? -1 : 0;
+}

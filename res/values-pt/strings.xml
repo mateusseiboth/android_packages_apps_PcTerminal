@@ -56,6 +56,7 @@
     <string name="install_downloading">Baixando: %1$s de %2$s</string>
     <string name="install_checking">Verificando o download</string>
     <string name="install_extracting">Instalando: %1$s arquivos</string>
+    <string name="install_provisioning">Instalando som e gráficos</string>
     <string name="install_failed_download">O download falhou. Verifique a conexão com a internet e tente de novo.</string>
     <string name="install_failed_checksum">O download está corrompido. Tente de novo.</string>
     <string name="install_failed_space">Não há espaço suficiente. Libere espaço e tente de novo.</string>
@@ -64,6 +65,7 @@
     <string name="error_unreachable">O serviço de contêineres não está em execução. Reinicie o PC e tente de novo.</string>
     <string name="error_start">O contêiner não iniciou. Tente de novo ou reinicie o PC.</string>
     <string name="error_exec">O terminal não abriu. Tente de novo.</string>
+    <string name="error_provision">Não foi possível instalar o som e os gráficos. Verifique a internet. Uma nova tentativa será feita quando o contêiner iniciar.</string>
     <string name="error_running">Pare o contêiner primeiro.</string>
     <string name="error_exists">Este nome já está em uso. Escolha outro.</string>
     <string name="error_bad_name">Use letras minúsculas, números e hífens.</string>
@@ -91,6 +93,7 @@
     <string name="error_share">Não foi possível compartilhar o dispositivo. Tente de novo.</string>
     <string name="error_unmount">O Android não conseguiu soltar a unidade. Feche os apps que a usam e tente de novo.</string>
     <string name="action_backup">Fazer backup</string>
+    <string name="action_provision">Instalar som e gráficos</string>
     <string name="action_restore">Restaurar um backup</string>
     <string name="backup_running_title">Fazendo backup de %1$s</string>
     <string name="restore_running_title">Restaurando um backup</string>

@@ -19,6 +19,7 @@ sealed interface InstallStep {
     data class Downloading(val done: Long, val total: Long) : InstallStep
     data object Checking : InstallStep
     data class Extracting(val bytes: Long, val files: Long) : InstallStep
+    data object Provisioning : InstallStep
 }
 
 enum class InstallFailure { DOWNLOAD, CHECKSUM, SPACE, ARCHIVE, EXISTS, UNREACHABLE, OTHER }
