@@ -445,7 +445,7 @@ physical network's name servers because a VPN's (Tailscale's `100.100.100.100`) 
 Now they **follow the active VPN by default**, like Android apps, and the person can let them bypass it. The
 Terminal app reads the active network (`ConnectivityManager.activeNetwork` when it has `TRANSPORT_VPN`: its netd id
 from the network handle, `netId << 32 | 0xcafed00d`, and its name servers) and sends it with `start` and `network`
-(`NetworkPolicyService` watches the VPN and the default network and sends it again at each change). When the switch
+(`NetworkPolicyService` watches the VPN and the default network and sends it again at each change; it starts at unlock for the signed-in user, again when the Terminal or a launcher entry of PcWayland opens, runs only while the user has a container, and stops itself after the last one is deleted). When the switch
 says follow, the daemon gives the containers' uid range to that network with netd's `ndc network users add`, the call
 ConnectivityService makes for the users of a VPN, and takes it from the previous VPN's network with `remove`; the
 traffic of the range then matches the VPN's ip rules and leaves through the tunnel. The name servers come from the
@@ -654,7 +654,7 @@ or System V semaphores (X11's MIT-SHM, some databases) fail inside; `CONFIG_BINF
 - **Window buttons** are written at every start only when missing; a GTK app started before the container's
   first start after this change shows the old layout until restarted.
 - **Name servers** are written at start and again by `network` whenever the VPN or the default network changes
-  (`NetworkPolicyService`, which Android may stop; opening Terminal starts it again).
+  (`NetworkPolicyService`, which Android may stop; unlocking, opening Terminal or a Linux app starts it again).
 - **The VPN rules** are written against netd's source and not run on a device: that `network users add` accepts the
   uid range on a VPN network, that the ip rules then route the container's traffic into the tunnel, and that the
   range is given back when the VPN goes away are for a device to confirm.
