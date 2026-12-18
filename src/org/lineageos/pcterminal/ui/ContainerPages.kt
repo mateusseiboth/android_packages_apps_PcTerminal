@@ -187,6 +187,9 @@ private fun ManageCard(
                 OutlinedButton(onClick = { onDialog(Dialog.Rename(container.name)) }, enabled = !isBusy && !isRunning) {
                     Text(stringResource(R.string.action_rename))
                 }
+                OutlinedButton(onClick = { viewModel.provision(container.name) }, enabled = !isBusy) {
+                    Text(stringResource(R.string.action_provision))
+                }
                 OutlinedButton(onClick = onBackup, enabled = !isBusy && !isRunning) { Text(stringResource(R.string.action_backup)) }
                 OutlinedButton(onClick = { onDialog(Dialog.Delete(container.name)) }, enabled = !isBusy) { Text(stringResource(R.string.action_delete)) }
             }

@@ -56,6 +56,7 @@
     <string name="install_downloading">Загрузка: %1$s из %2$s</string>
     <string name="install_checking">Проверка загруженного файла</string>
     <string name="install_extracting">Установка, файлов: %1$s</string>
+    <string name="install_provisioning">Установка звука и графики</string>
     <string name="install_failed_download">Не удалось загрузить. Проверьте подключение к интернету и повторите попытку.</string>
     <string name="install_failed_checksum">Загруженный файл повреждён. Повторите попытку.</string>
     <string name="install_failed_space">Недостаточно места. Освободите место и повторите попытку.</string>
@@ -64,6 +65,7 @@
     <string name="error_unreachable">Служба контейнеров не запущена. Перезагрузите ПК и повторите попытку.</string>
     <string name="error_start">Контейнер не запустился. Повторите попытку или перезагрузите ПК.</string>
     <string name="error_exec">Терминал не открылся. Повторите попытку.</string>
+    <string name="error_provision">Не удалось установить звук и графику. Проверьте интернет. Попытка повторится при запуске контейнера.</string>
     <string name="error_running">Сначала остановите контейнер.</string>
     <string name="error_exists">Это имя уже используется. Выберите другое.</string>
     <string name="error_bad_name">Используйте строчные буквы, цифры и дефисы.</string>
@@ -91,6 +93,7 @@
     <string name="error_share">Не удалось предоставить доступ к устройству. Повторите попытку.</string>
     <string name="error_unmount">Android не смог освободить накопитель. Закройте приложения, которые его используют, и повторите попытку.</string>
     <string name="action_backup">Создать резервную копию</string>
+    <string name="action_provision">Установить звук и графику</string>
     <string name="action_restore">Восстановить из резервной копии</string>
     <string name="backup_running_title">Резервное копирование: %1$s</string>
     <string name="restore_running_title">Восстановление из резервной копии</string>

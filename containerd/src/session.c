@@ -1,8 +1,10 @@
 #define _GNU_SOURCE
 #include "session.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +14,7 @@
 #include <unistd.h>
 
 #include "audio.h"
+#include "basepkgs.h"
 #include "cgroup.h"
 #include "ids.h"
 #include "inroot.h"
@@ -25,7 +28,9 @@
 #define PROGRAMS_TEXT_MAX (1 << 16)
 #define AUDIO_CONF_DIR "etc/pipewire/pipewire.conf.d"
 #define AUDIO_CONF AUDIO_CONF_DIR "/pc-android.conf"
-#define SCRIPT_MAX 2048
+#define SCRIPT_MAX 8192
+/* A run that waits gives up on its own after this long; the script goes on in the container. */
+#define BASE_WAIT_SECONDS 1800
 /* Where the X11 bundle is mounted in every container (mounts.c). */
 #define BUNDLE_ROOT "/run/pc-x11"
 
@@ -204,6 +209,25 @@ static int has_pacman_keyring(const struct session_target *t)
 	       (has_file(t, "etc/pacman.d/gnupg/pubring.kbx") || has_file(t, "etc/pacman.d/gnupg/pubring.gpg"));
 }
 
+/* Sound and graphics (basepkgs.h): in the background, at the start of a container made with them pending. */
+static void build_base_packages(struct command *c, program_paths paths)
+{
+	char script[SCRIPT_MAX];
+	if (build_base_script(find_base_profile(c->t->distro), 0, script, sizeof script))
+		return;
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, "%s", script);
+}
+
+/* Done when nothing is pending, or the distribution has no packages in basepkgs.c. A container made before the
+ * packages were installed at creation has no pending file: it is never changed by itself (the manager's action
+ * installs them). */
+static int has_base_packages(const struct session_target *t)
+{
+	return !find_base_profile(t->distro) || !has_file(t, BASE_TODO);
+}
+
 static void build_satellite(struct command *c, program_paths paths)
 {
 	add_arg(c, "%s", paths[0]);
@@ -349,6 +373,7 @@ struct piece {
 static const struct piece PIECES[] = {
 	{ "locale", { "localedef" }, { { { "localedef" }, build_locale, 0 } }, NULL, 1, has_wanted_locale },
 	{ "pacman-keyring", { "pacman-key" }, { { { "sh", "pacman-key" }, build_pacman_keyring, 0 } }, NULL, 1, has_pacman_keyring },
+	{ "base-packages", { "pc-base-packages" }, { { { "sh" }, build_base_packages, 0 } }, NULL, 1, has_base_packages },
 	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, NULL },
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
 	{ "flatpak-user-remote", { "flatpak" }, { { { "flatpak" }, build_flatpak_user_remote, 0 } }, NULL, 0, has_flatpak_user_remote },
@@ -463,6 +488,56 @@ int start_session(const struct session_target *t)
 				   start_piece(t, &PIECES[i]);
 	flock(t->root_fd, LOCK_UN);
 	return started;
+}
+
+/* ---- sound and graphics packages ------------------------------------------------------------ */
+
+/* The end of the script is the end of its pty: nothing is read from it (the script logs to a file), the master is
+ * held until the slave closes. */
+static void wait_for_end(int pty)
+{
+	char buf[256];
+	struct pollfd p = { pty, POLLIN, 0 };
+	for (int i = 0; i < BASE_WAIT_SECONDS; i++) {
+		int ready = poll(&p, 1, 1000);
+		if (ready > 0 && read(pty, buf, sizeof buf) <= 0 && errno != EINTR && errno != EAGAIN)
+			return;
+	}
+}
+
+int install_base_packages(const struct session_target *t)
+{
+	char script[SCRIPT_MAX], error[256] = "";
+	int pty = -1, pid = 0;
+	const struct base_profile *profile = find_base_profile(t->distro);
+	if (!profile)
+		return 0;
+	if (build_base_script(profile, 1, script, sizeof script))
+		return -1;
+	char *argv[] = { "/bin/sh", "-c", script, NULL };
+	struct exec_spec spec = { t->init_pid, t->cgroup_dir, argv, t->envp, "/", 0, 0, 1, 24, 80, t->id_base, t->env->is_rootless };
+	if (t->ops->exec_in(t->env, &spec, &pty, &pid, error, sizeof error)) {
+		fprintf(stderr, "pc-containerd: base packages: %s\n", error);
+		return -1;
+	}
+	if (pty >= 0) {
+		wait_for_end(pty);
+		close(pty);
+	}
+	return has_file(t, BASE_DONE) ? 0 : -1;
+}
+
+/* Written when the container is created: root's, readable by everyone, in a folder made as the script's. */
+void mark_base_packages(const struct session_target *t)
+{
+	if (!find_base_profile(t->distro) || make_dirs_in_root(t->root_fd, "var/lib/pc-containerd", 0755, give_dir_to_container, (void *)t))
+		return;
+	int fd = open_in_root(t->root_fd, BASE_TODO, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+	if (fd < 0)
+		return;
+	fchmod(fd, 0644);
+	t->ops->chown_at(NULL, fd, "", t->id_base, t->id_base);
+	close(fd);
 }
 
 /* ---- Android's settings -------------------------------------------------------------------- */

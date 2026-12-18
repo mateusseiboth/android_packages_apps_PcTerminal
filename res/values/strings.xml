@@ -56,6 +56,7 @@
     <string name="install_downloading">Downloading: %1$s of %2$s</string>
     <string name="install_checking">Checking the download</string>
     <string name="install_extracting">Installing: %1$s files</string>
+    <string name="install_provisioning">Installing sound and graphics</string>
     <string name="install_failed_download">The download failed. Check the internet connection and try again.</string>
     <string name="install_failed_checksum">The download is damaged. Try again.</string>
     <string name="install_failed_space">There is not enough space. Free some space and try again.</string>
@@ -64,6 +65,7 @@
     <string name="error_unreachable">The container service is not running. Restart the PC and try again.</string>
     <string name="error_start">The container did not start. Try again or restart the PC.</string>
     <string name="error_exec">The terminal did not open. Try again.</string>
+    <string name="error_provision">Sound and graphics could not be installed. Check the internet. They will be tried again when the container starts.</string>
     <string name="error_running">Stop the container first.</string>
     <string name="error_exists">This name is in use. Choose another one.</string>
     <string name="error_bad_name">Use lowercase letters, numbers and hyphens.</string>
@@ -91,6 +93,7 @@
     <string name="error_share">The device could not be shared. Try again.</string>
     <string name="error_unmount">Android could not let go of the drive. Close the apps that use it and try again.</string>
     <string name="action_backup">Back up</string>
+    <string name="action_provision">Install sound and graphics</string>
     <string name="action_restore">Restore a backup</string>
     <string name="backup_running_title">Backing up %1$s</string>
     <string name="restore_running_title">Restoring a backup</string>

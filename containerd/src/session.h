@@ -22,6 +22,7 @@ struct session_target {
 	const char *home;
 	const char *name;       /* the container's name: its sound pipes (audio.h) */
 	const struct pc_settings *settings; /* Android's (settings.h), or NULL */
+	const char *distro;     /* the container's distribution (basepkgs.h), or NULL */
 };
 
 /* The number of pieces started. Missing programs and failed starts are skipped, never an error. */
@@ -30,3 +31,9 @@ int start_session(const struct session_target *t);
  * container's user): at a container's start and when the settings change. The language goes in LANG and the
  * locale piece above. */
 void apply_settings(const struct session_target *t);
+/* Sound and graphics packages (basepkgs.h) installed now, as the container's root, waiting for the end (at most half
+ * an hour). 0 when they are in or the distribution has none; -1 when they could not be installed (no network, a
+ * repository that does not answer). Run it without the rootfs lock: it takes minutes. */
+int install_base_packages(const struct session_target *t);
+/* Marks a new container: its next starts retry the install until it works (basepkgs.h, BASE_TODO). */
+void mark_base_packages(const struct session_target *t);

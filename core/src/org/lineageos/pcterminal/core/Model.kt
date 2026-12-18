@@ -95,6 +95,7 @@ enum class ContainerError(val code: String) {
     BUSY("busy"),
     SHARE_FAILED("share_failed"),
     UNSUPPORTED("unsupported"),
+    PROVISION_FAILED("provision_failed"),
     IO("io"),
     CANCELLED("cancelled"),
     UNREACHABLE("unreachable"),

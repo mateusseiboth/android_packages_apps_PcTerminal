@@ -21,9 +21,10 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   the containers or, for the PC's administrators, open the **Android shell**, also before any container exists.
 - **Install a distribution**: pick a distribution and a release (amd64, `default` variant of the image server),
   name the container and install. The app downloads `rootfs.tar.xz`, checks it against the release's
-  `SHA256SUMS`, and pc-containerd extracts it. The shell opens when it is done.
+  `SHA256SUMS`, and pc-containerd extracts it. Then the container gets sound and graphics (below, "Sound and
+  graphics": one more step, "Installing sound and graphics"). The shell opens when it is done.
 - **Manage containers**: open a terminal (as the person's account or as root), start, stop, rename (stopped
-  only) and delete. While the page is open it shows each running container's memory, CPU, processes and disk.
+  only), install sound and graphics and delete. While the page is open it shows each running container's memory, CPU, processes and disk.
 - **Android shell** (the PC's administrators only): a shell on Android itself, as `adb shell` gives it: the
   `shell` user with adbd's groups. With **Rooted debugging** on in Developer options it opens as root (the su
   domain), as `adb shell` does after `adb root`; the system has no `su`. For a PC without a network
@@ -118,6 +119,7 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | portal | `/run/pc-x11/bin/pc-portal`, the backend of xdg-desktop-portal: Android's file picker, screenshots, printing, keeping the screen on, Android's look | nothing: the X11 bundle; `xdg-desktop-portal` for apps to reach it |
 | Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
+| sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo`, at most once per start | the package manager and a network |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
 | X11, without the bundle | `xwayland-satellite :0` | `xwayland-satellite`, `xorg-x11-server-Xwayland` / `xwayland` and a built satellite / `xwayland-satellite`, `xorg-xwayland` |
@@ -187,6 +189,47 @@ Host trials (`--rootless`) map only container root, so they start no session.
 - **No dbus-broker.** It takes its socket from systemd's user instance, which no container runs; started without
   it, it dies and leaves a socket nobody answers ("Connection refused"), worse for programs than no bus. Fedora,
   whose default bus it is, gets the bundle's `dbus-daemon`.
+
+### Sound and graphics
+
+A new container comes ready: PipeWire (with `pipewire-pulse`, so programs that use PulseAudio, Chromium among them,
+play too, and `wireplumber`) and Mesa's drivers for OpenGL and EGL, Vulkan and VA-API video decoding. The session
+(above) already routes PipeWire to Android; what a distribution's image lacks is the packages, and the creation
+installs them (`containerd/src/basepkgs.c`):
+
+| Distributions (images.linuxcontainers.org) | Package manager |
+| --- | --- |
+| Debian, Ubuntu, Mint, Kali, Devuan | `apt-get install -y --no-install-recommends` (non-interactive) |
+| Fedora, CentOS, AlmaLinux, Rocky, Oracle, openEuler, Amazon Linux | `dnf -y --setopt=install_weak_deps=False install` |
+| Arch, CachyOS | `pacman -Syu`, then `pacman -S --needed --noconfirm`, after the keyring is made |
+| Alpine | `apk add` |
+| openSUSE | `zypper -n install --no-recommends` |
+| Void | `xbps-install -y` (its names are not checked against its repository) |
+
+NixOS, OpenWrt, Slackware, BusyBox, ALT Linux and Plamo have no table: their packages are not these, and the
+container is left as it came. Each profile has the **sound** packages (`pipewire`, the PulseAudio server,
+`wireplumber`: all of them or the run fails) and the **optional** ones, tried together and then one by one so a
+name a release does not have is only skipped: the PipeWire ALSA and Pulse client libraries, Mesa's DRI/EGL/GBM/GL
+libraries (Gallium: iris and crocus for Intel, radeonsi and r600 for AMD, nouveau, virgl and llvmpipe as the
+fallback), the Vulkan drivers (anv and hasvk, radv, nvk, venus, lavapipe) and the VA-API drivers (Mesa's for AMD and
+Nvidia, `intel-media-driver` for Broadwell and newer, `i965` for older Intel). Every driver is installed, whatever
+the GPU: a container cannot know where it will run (a laptop, a desktop, a virtual machine, a restored backup), each
+is a few megabytes, and Mesa's shared LLVM is installed once either way. Debian's `intel-media-va-driver` is the
+free build; the one with the non-free firmware features is `intel-media-va-driver-non-free` (not installed).
+
+How it runs:
+
+- **At creation**, after the root file system is extracted, the app asks `provision` (PROTOCOL.md). The daemon
+  starts the container, runs one `sh` script as the container's root (the same text the session's piece runs, built
+  by `build_base_script`) and waits for it; the progress page says "Installing sound and graphics". The script logs
+  to `/var/log/pc-base-packages.log` in the container.
+- **Without a network, or when it fails**, the container is still created and works. The app says so, and the
+  container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
+  script in the background, once at each start of the container, until it works (it removes the file and writes
+  `base-packages.done`). A second run is skipped while one still runs.
+- **Containers made before** have no pending file and are never changed by themselves. **Manage containers >
+  Install sound and graphics** runs the same step on one (it starts a stopped container); PipeWire starts with the
+  session when it ends.
 
 ### Android's settings
 
@@ -534,7 +577,7 @@ the launcher. The tab runs the command with a pty (`exec` with `argv` and `cwd`)
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
-`create`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `usb_list`,
+`create`, `provision`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `usb_list`,
 `usb_share`, `usb_unshare`, `disk_list`, `disk_share`, `disk_unshare`, progress events, fds by
 `SCM_RIGHTS`, error codes. Change it only together with `containerd/src/server.c`, `ContainerClient.kt` and this
 README.

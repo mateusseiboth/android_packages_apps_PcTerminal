@@ -443,12 +443,39 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                 state.update { it.copy(install = InstallState.Running(name, step)) }
             }
             when (outcome) {
-                is InstallOutcome.Done -> {
-                    state.update { it.copy(install = null) }
-                    reloadContainers()
-                    openShell(outcome.container.name, asRoot = false)
-                }
+                is InstallOutcome.Done -> finishInstall(outcome.container.name)
                 is InstallOutcome.Failed -> state.update { it.copy(install = InstallState.Failed(outcome.failure)) }
+            }
+        }
+    }
+
+    /**
+     * The container exists: sound and graphics go in, as a step of the install. When that fails the container is
+     * still made and works; the daemon retries at its next starts, and the person is told.
+     */
+    private fun finishInstall(name: String) {
+        state.update { it.copy(install = InstallState.Running(name, InstallStep.Provisioning)) }
+        val result = provisionNow(name)
+        state.update { it.copy(install = null) }
+        reloadContainers()
+        if (result is DaemonResult.Ok) return openShell(name, asRoot = false)
+        show(Page.PICKER)
+        state.update { it.copy(error = ContainerError.PROVISION_FAILED) }
+    }
+
+    private fun provisionNow(name: String): DaemonResult<Unit> {
+        val dns = findDnsServers(getApplication())
+        val vpn = findVpnNetwork(getApplication())
+        return DaemonConnection.withClient { it.provision(name, dns, vpn) }
+    }
+
+    /** "Install sound and graphics" of a container made before they were part of the install (README, "Sound and graphics"). */
+    fun provision(name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            withBusy(name) {
+                val result = provisionNow(name)
+                if (result is DaemonResult.Failed) state.update { it.copy(error = ContainerError.PROVISION_FAILED) }
+                reloadContainers()
             }
         }
     }
