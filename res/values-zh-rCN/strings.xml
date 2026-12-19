@@ -106,4 +106,9 @@
     <string name="feature_kvm_missing">此电脑不支持 KVM。</string>
     <string name="feature_vpn">容器使用 VPN</string>
     <string name="feature_screen_reader">随每个容器启动 Orca 屏幕阅读器</string>
+
+    <string name="action_settings">设置</string>
+    <string name="settings_title">设置</string>
+    <string name="setting_shift_arrows">Shift+左方向键和 Shift+右方向键切换标签页</string>
+    <string name="setting_shift_arrows_hint">开启后，终端中的程序将不再收到这些按键。</string>
 </resources>

@@ -19,11 +19,21 @@ class MainActivity : ComponentActivity() {
                 TerminalApp(viewModel)
             }
         }
-        if (savedInstanceState == null) runRequested(intent)
+        DropDown.registerKey(this)
+        if (savedInstanceState == null) {
+            runRequested(intent)
+            if (DropDown.isToggle(intent)) DropDown.showLater(this, DropDown.FIRST_SHOW_DELAY_MS)
+        }
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        DropDown.onTopChanged(isTopResumedActivity)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (DropDown.isToggle(intent)) return DropDown.toggle(this)
         runRequested(intent)
     }
 
@@ -70,6 +80,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_CONTAINER = "org.lineageos.pcterminal.extra.CONTAINER"
         const val EXTRA_ARGV = "org.lineageos.pcterminal.extra.ARGV"
         const val EXTRA_CWD = "org.lineageos.pcterminal.extra.CWD"
-        private const val RUN_ACTIVITY = "org.lineageos.pcterminal.RunActivity"
+        const val RUN_ACTIVITY = "org.lineageos.pcterminal.RunActivity"
     }
 }

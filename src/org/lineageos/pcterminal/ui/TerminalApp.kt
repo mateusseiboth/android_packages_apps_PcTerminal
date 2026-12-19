@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,7 +51,7 @@ fun TerminalApp(viewModel: TerminalViewModel) {
     }
 }
 
-private val BACK_PAGES = setOf(Page.INSTALL, Page.MANAGE, Page.DEVICES)
+private val BACK_PAGES = setOf(Page.INSTALL, Page.MANAGE, Page.DEVICES, Page.SETTINGS)
 
 private val PAGES: Map<Page, @Composable (TerminalUi, TerminalViewModel) -> Unit> = mapOf(
     Page.LOADING to { _, _ -> Loading() },
@@ -58,6 +59,7 @@ private val PAGES: Map<Page, @Composable (TerminalUi, TerminalViewModel) -> Unit
     Page.INSTALL to { ui, vm -> InstallPage(ui, vm) },
     Page.MANAGE to { ui, vm -> ManagePage(ui, vm) },
     Page.DEVICES to { ui, vm -> DevicesPage(ui, vm) },
+    Page.SETTINGS to { ui, vm -> SettingsPage(ui, vm) },
     Page.TERMINAL to { ui, vm -> TerminalPage(ui, vm) },
 )
 
@@ -81,6 +83,7 @@ private fun TopBar(ui: TerminalUi, viewModel: TerminalViewModel) {
         IconButton(onClick = { viewModel.show(Page.MANAGE) }) { Icon(Icons.Default.Tune, stringResource(R.string.action_manage)) }
         IconButton(onClick = viewModel::showDevices) { Icon(Icons.Default.Usb, stringResource(R.string.action_devices)) }
         IconButton(onClick = viewModel::showInstall) { Icon(Icons.Default.Download, stringResource(R.string.action_install)) }
+        IconButton(onClick = { viewModel.show(Page.SETTINGS) }) { Icon(Icons.Default.Settings, stringResource(R.string.action_settings)) }
     }
 }
 
@@ -112,6 +115,7 @@ private fun TerminalPage(ui: TerminalUi, viewModel: TerminalViewModel) {
     ErrorBanner(ui.error, viewModel::onErrorShown)
     TerminalView(
         tab,
+        isShiftArrowsSwitchingTabs = ui.isShiftArrowsSwitchingTabs,
         onSize = viewModel::onTerminalSize,
         onShortcut = { shortcut -> SHORTCUT_ACTIONS[shortcut]?.invoke(viewModel, tab) },
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),

@@ -28,6 +28,12 @@ private val SHIFT_SHORTCUTS = mapOf(
     KeyEvent.KEYCODE_PAGE_DOWN to Shortcut.SCROLL_DOWN,
 )
 
+/** Shift+Left and Shift+Right switch tabs as in Yakuake, only when turned on in Settings: off, programs get them. */
+private val SHIFT_TAB_SHORTCUTS = mapOf(
+    KeyEvent.KEYCODE_DPAD_LEFT to Shortcut.PREVIOUS_TAB,
+    KeyEvent.KEYCODE_DPAD_RIGHT to Shortcut.NEXT_TAB,
+)
+
 /** Shortcut tables by (ctrl, shift). */
 private val SHORTCUTS = mapOf(
     (true to true) to CTRL_SHIFT_SHORTCUTS,
@@ -65,8 +71,11 @@ private val SPECIAL_KEYS = mapOf(
     KeyEvent.KEYCODE_F12 to TerminalKey.F12,
 )
 
-/** Hardware keys of one terminal: shortcuts, then special keys, then typed characters with dead keys. */
-class KeyHandler(private val onShortcut: (Shortcut) -> Unit) {
+/**
+ * Hardware keys of one terminal: shortcuts, then special keys, then typed characters with dead keys.
+ * [isShiftArrowsSwitchingTabs] says whether Shift+Left and Shift+Right are tab shortcuts.
+ */
+class KeyHandler(private val isShiftArrowsSwitchingTabs: () -> Boolean, private val onShortcut: (Shortcut) -> Unit) {
     private var deadAccent = 0
 
     /** True when the key was used. */
@@ -84,8 +93,11 @@ class KeyHandler(private val onShortcut: (Shortcut) -> Unit) {
         return sendCharacter(event, modifiers, session)
     }
 
-    private fun findShortcut(event: KeyEvent, m: KeyModifiers): Shortcut? =
-        SHORTCUTS[m.ctrl to m.shift]?.get(event.keyCode)?.takeUnless { m.alt }
+    private fun findShortcut(event: KeyEvent, m: KeyModifiers): Shortcut? {
+        if (m.alt) return null
+        SHORTCUTS[m.ctrl to m.shift]?.get(event.keyCode)?.let { return it }
+        return SHIFT_TAB_SHORTCUTS[event.keyCode]?.takeIf { m.shift && !m.ctrl && isShiftArrowsSwitchingTabs() }
+    }
 
     private fun sendCharacter(event: KeyEvent, modifiers: KeyModifiers, session: TerminalSession): Boolean {
         val meta = event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_LEFT_ON).inv()

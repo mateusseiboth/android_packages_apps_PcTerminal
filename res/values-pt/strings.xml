@@ -106,4 +106,9 @@
     <string name="feature_kvm_missing">Este PC não tem KVM.</string>
     <string name="feature_vpn">Contêineres usam a VPN</string>
     <string name="feature_screen_reader">Iniciar o Orca com cada contêiner</string>
+
+    <string name="action_settings">Configurações</string>
+    <string name="settings_title">Configurações</string>
+    <string name="setting_shift_arrows">Shift+Esquerda e Shift+Direita trocam de aba</string>
+    <string name="setting_shift_arrows_hint">Ligado, os programas no terminal não recebem mais essas teclas.</string>
 </resources>

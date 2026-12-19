@@ -106,4 +106,9 @@
     <string name="feature_kvm_missing">На этом ПК нет KVM.</string>
     <string name="feature_vpn">Контейнеры используют VPN</string>
     <string name="feature_screen_reader">Запускать Orca с каждым контейнером</string>
+
+    <string name="action_settings">Настройки</string>
+    <string name="settings_title">Настройки</string>
+    <string name="setting_shift_arrows">Shift+Влево и Shift+Вправо переключают вкладки</string>
+    <string name="setting_shift_arrows_hint">Когда включено, программы в терминале больше не получают эти клавиши.</string>
 </resources>
