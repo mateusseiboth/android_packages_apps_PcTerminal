@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -44,7 +47,8 @@ fun TerminalApp(viewModel: TerminalViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     BackHandler(enabled = ui.page in BACK_PAGES, onBack = viewModel::onBack)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxSize()) {
+        // Clear of the system bars: the top status bar of the two-bar layout covers a maximized or fullscreen window.
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             TopBar(ui, viewModel)
             Box(Modifier.fillMaxSize()) { PAGES.getValue(ui.page)(ui, viewModel) }
         }
