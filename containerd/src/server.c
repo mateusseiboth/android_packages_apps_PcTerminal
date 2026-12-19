@@ -17,6 +17,7 @@
 #include "accounts.h"
 #include "audio.h"
 #include "backup.h"
+#include "basepkgs.h"
 #include "cgroup.h"
 #include "desktop.h"
 #include "devices.h"
@@ -47,6 +48,7 @@
 #define STEP_MS 100
 #define TERMINAL_MAX 1000
 #define BACKUP_ZSTD_LEVEL 3
+#define BASE_LOG_TAIL 16384 /* bytes of each container's base package log in base_logs */
 
 struct request {
 	struct server *s;
@@ -858,6 +860,26 @@ static void send_exec_reply(const struct request *q, int pid, int pty)
 	send_reply(q, &w, pty);
 }
 
+/* Why the sound and graphics script failed (basepkgs.h), as the error code of provision; anything else is
+ * provision_failed. */
+static const struct {
+	int failure;
+	const char *code;
+	const char *message;
+} PROVISION_FAILURES[] = {
+	{ BASE_FAIL_REFRESH, "provision_offline", "the packages could not be downloaded" },
+	{ BASE_FAIL_KEYS, "provision_keys", "the package signatures could not be checked: the keyring is out of date" },
+	{ BASE_FAIL_INSTALL, "provision_refused", "the package manager refused the sound packages" },
+};
+
+static const char *fail_provision(struct request *q, int failure)
+{
+	for (size_t i = 0; i < sizeof PROVISION_FAILURES / sizeof *PROVISION_FAILURES; i++)
+		if (PROVISION_FAILURES[i].failure == failure)
+			return fail(q, PROVISION_FAILURES[i].code, PROVISION_FAILURES[i].message);
+	return fail(q, "provision_failed", "the sound and graphics packages could not be installed");
+}
+
 /* Installs the sound and graphics packages (basepkgs.h), starting the container when it is stopped, and answers when
  * they are in: at the end of a creation, and for a container made before they were. The session follows, so PipeWire
  * runs at once. */
@@ -876,13 +898,59 @@ static const char *handle_provision(struct request *q)
 		return error;
 	if (!is_new)
 		refresh_resolv(q, &c, resolv);
-	int is_installed = build_session_target(q, &c, &t) && !install_base_packages(&t);
+	int failure = build_session_target(q, &c, &t) ? install_base_packages(&t) : -1;
 	if (t.root_fd >= 0)
 		close(t.root_fd);
-	if (!is_installed)
-		return fail(q, "provision_failed", "the sound and graphics packages could not be installed");
+	if (failure)
+		return fail_provision(q, failure);
 	start_user_session(q, &c, is_new);
 	send_state(q, "running");
+	return NULL;
+}
+
+/* The end of the container's sound and graphics log (basepkgs.h) in out, from its first whole line; NULL when it has
+ * none. A container's root writes the file: only a regular one is read, and a pipe never blocks the daemon. */
+static const char *read_base_log(struct request *q, const struct container *c, char *out, size_t cap)
+{
+	struct stat st;
+	int root = open_rootfs(q, c);
+	int fd = root >= 0 ? open_in_root(root, BASE_LOG, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0) : -1;
+	int is_file = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode);
+	off_t start = is_file && st.st_size >= (off_t)cap ? st.st_size - (off_t)(cap - 1) : 0;
+	ssize_t n = is_file ? pread(fd, out, cap - 1, start) : -1;
+	if (fd >= 0)
+		close(fd);
+	if (root >= 0)
+		close(root);
+	if (n < 0)
+		return NULL;
+	out[n] = 0;
+	char *line = start ? strchr(out, '\n') : NULL;
+	return line ? line + 1 : out;
+}
+
+/* The base package logs of the user's containers, for the Diagnostics log zip. */
+static const char *handle_base_logs(struct request *q)
+{
+	static struct container list[CONTAINERS_MAX];
+	static char text[BASE_LOG_TAIL];
+	int n = list_containers(&q->st, q->user, list, CONTAINERS_MAX);
+	struct jw w;
+	begin_reply(q, &w);
+	jw_key(&w, "logs");
+	jw_begin_array(&w);
+	for (int i = 0; i < n; i++) {
+		const char *log = read_base_log(q, &list[i], text, sizeof text);
+		if (!log)
+			continue;
+		jw_begin_object(&w);
+		jw_key_string(&w, "name", list[i].name);
+		jw_key_string(&w, "distro", list[i].distro);
+		jw_key_string(&w, "log", log);
+		jw_end_object(&w);
+	}
+	jw_end_array(&w);
+	send_reply(q, &w, -1);
 	return NULL;
 }
 
@@ -1800,7 +1868,7 @@ static const struct {
 	{ "provision", handle_provision }, { "stop", handle_stop },       { "delete", handle_delete }, { "rename", handle_rename }, { "exec", handle_exec },
 	{ "resize", handle_resize },   { "apps", handle_apps },	    { "icon", handle_icon },	 { "stats", handle_stats },
 	{ "android_shell", handle_android_shell }, { "settings", handle_settings }, { "features", handle_features }, { "network", handle_network },
-	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill },
+	{ "export", handle_export }, { "import", handle_import }, { "kill", handle_kill }, { "base_logs", handle_base_logs },
 	{ "usb_list", handle_usb_list },	   { "usb_share", handle_usb_share },	  { "usb_unshare", handle_usb_unshare },
 	{ "disk_list", handle_disk_list },     { "disk_share", handle_disk_share },	  { "disk_unshare", handle_disk_unshare },
 };

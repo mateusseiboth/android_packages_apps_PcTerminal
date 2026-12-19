@@ -65,7 +65,10 @@
     <string name="error_unreachable">O serviço de contêineres não está em execução. Reinicie o PC e tente de novo.</string>
     <string name="error_start">O contêiner não iniciou. Tente de novo ou reinicie o PC.</string>
     <string name="error_exec">O terminal não abriu. Tente de novo.</string>
-    <string name="error_provision">Não foi possível instalar o som e os gráficos. Verifique a internet. Uma nova tentativa será feita quando o contêiner iniciar.</string>
+    <string name="error_provision">Não foi possível instalar o som e os gráficos. Tente de novo mais tarde. Uma nova tentativa será feita quando o contêiner iniciar.</string>
+    <string name="error_provision_offline">Não foi possível baixar o som e os gráficos. Verifique a conexão com a internet e tente de novo.</string>
+    <string name="error_provision_keys">As chaves de pacotes deste contêiner estão desatualizadas. Atualize o chaveiro dele no terminal e tente de novo.</string>
+    <string name="error_provision_refused">O gerenciador de pacotes deste contêiner não instalou o som e os gráficos. Atualize o contêiner no terminal e tente de novo.</string>
     <string name="error_running">Pare o contêiner primeiro.</string>
     <string name="error_exists">Este nome já está em uso. Escolha outro.</string>
     <string name="error_bad_name">Use letras minúsculas, números e hífens.</string>

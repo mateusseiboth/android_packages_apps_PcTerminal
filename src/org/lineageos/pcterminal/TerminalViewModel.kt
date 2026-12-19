@@ -35,6 +35,7 @@ import org.lineageos.pcterminal.core.Names
 import org.lineageos.pcterminal.core.Tabs
 import org.lineageos.pcterminal.core.UsbDevice
 import org.lineageos.pcterminal.core.UsbDisk
+import org.lineageos.pcterminal.core.toProvisionError
 import org.lineageos.pcterminal.core.valueOrNull
 
 enum class Page { LOADING, PICKER, INSTALL, MANAGE, DEVICES, SETTINGS, TERMINAL }
@@ -473,7 +474,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         state.update { it.copy(install = null) }
         reloadContainers()
         // A normal creation: the shell opens, and the note is a dialog over it (TerminalPage shows the error).
-        if (result is DaemonResult.Failed) state.update { it.copy(error = ContainerError.PROVISION_FAILED) }
+        if (result is DaemonResult.Failed) state.update { it.copy(error = result.error.toProvisionError()) }
         openShell(name, asRoot = false)
     }
 
@@ -488,7 +489,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             withBusy(name) {
                 val result = provisionNow(name)
-                if (result is DaemonResult.Failed) state.update { it.copy(error = ContainerError.PROVISION_FAILED) }
+                if (result is DaemonResult.Failed) state.update { it.copy(error = result.error.toProvisionError()) }
                 reloadContainers()
             }
         }

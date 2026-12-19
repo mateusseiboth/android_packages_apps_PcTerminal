@@ -505,6 +505,24 @@ static void wait_for_end(int pty)
 	}
 }
 
+/* The BASE_FAIL_* code the script left in BASE_FAILED, or -1 when it left none (it could not even start, or the
+ * failure has no code). A container's root writes the file: only a regular file and a known code count. */
+static int read_base_failure(const struct session_target *t)
+{
+	static const int CODES[] = { BASE_FAIL_REFRESH, BASE_FAIL_KEYS, BASE_FAIL_INSTALL };
+	char text[16] = "";
+	struct stat st;
+	int fd = open_in_root(t->root_fd, BASE_FAILED, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0);
+	ssize_t n = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) ? read(fd, text, sizeof text - 1) : -1;
+	if (fd >= 0)
+		close(fd);
+	int code = n > 0 ? atoi(text) : -1;
+	for (size_t i = 0; i < sizeof CODES / sizeof *CODES; i++)
+		if (CODES[i] == code)
+			return code;
+	return -1;
+}
+
 int install_base_packages(const struct session_target *t)
 {
 	char script[SCRIPT_MAX], error[256] = "";
@@ -524,7 +542,7 @@ int install_base_packages(const struct session_target *t)
 		wait_for_end(pty);
 		close(pty);
 	}
-	return has_file(t, BASE_DONE) ? 0 : -1;
+	return has_file(t, BASE_DONE) ? 0 : read_base_failure(t);
 }
 
 /* Written when the container is created: root's, readable by everyone, in a folder made as the script's. */

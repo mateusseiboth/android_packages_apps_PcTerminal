@@ -32,8 +32,9 @@ int start_session(const struct session_target *t);
  * locale piece above. */
 void apply_settings(const struct session_target *t);
 /* Sound and graphics packages (basepkgs.h) installed now, as the container's root, waiting for the end (at most half
- * an hour). 0 when they are in or the distribution has none; -1 when they could not be installed (no network, a
- * repository that does not answer). Run it without the rootfs lock: it takes minutes. */
+ * an hour). 0 when they are in or the distribution has none; when they could not be installed, the script's BASE_FAIL_*
+ * code (basepkgs.h: no network, an old keyring, a refused install), else -1. Run it without the rootfs lock: it takes
+ * minutes. */
 int install_base_packages(const struct session_target *t);
 /* Marks a new container: its next starts retry the install until it works (basepkgs.h, BASE_TODO). */
 void mark_base_packages(const struct session_target *t);

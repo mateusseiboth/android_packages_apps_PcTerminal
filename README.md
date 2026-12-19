@@ -207,7 +207,7 @@ installs them (`containerd/src/basepkgs.c`):
 | --- | --- |
 | Debian, Ubuntu, Mint, Kali, Devuan | `apt-get install -y --no-install-recommends` (non-interactive) |
 | Fedora, CentOS, AlmaLinux, Rocky, Oracle, openEuler, Amazon Linux | `dnf -y --setopt=install_weak_deps=False install` |
-| Arch, CachyOS | `pacman -Syu`, then `pacman -S --needed --noconfirm`, after the keyring is made |
+| Arch, CachyOS | `pacman -Sy --needed archlinux-keyring`, then `pacman -Su --needed --noconfirm` with the packages, after the keyring is made |
 | Alpine | `apk add` |
 | openSUSE | `zypper -n install --no-recommends` |
 | Void | `xbps-install -y` (its names are not checked against its repository) |
@@ -229,6 +229,18 @@ How it runs:
   starts the container, runs one `sh` script as the container's root (the same text the session's piece runs, built
   by `build_base_script`) and waits for it; the progress page says "Installing sound and graphics". The script logs
   to `/var/log/pc-base-packages.log` in the container.
+- **On Arch**, an image's `archlinux-keyring` can be older than the keys that sign today's packages, and every
+  package then fails with "unknown trust". The script updates the keyring first, alone (`pacman -Sy --needed
+  archlinux-keyring`, the Arch wiki's way), and the first install upgrades the rest of the system in the same
+  transaction as the sound packages (`pacman -Su --needed`): no package goes in against an older system.
+- **Why it failed**: the script exits 10 when the package lists or the packages could not be downloaded, 11 when a
+  signature could not be checked (an old keyring, a missing repository key) and 12 when the package manager refused
+  the packages, and writes the code to `/var/lib/pc-containerd/base-packages.failed` (the daemon cannot wait for a
+  process inside the container). A failed step is named by its log first: a signature error there is 11 and a
+  download error 10, whichever step it was. `provision` answers `provision_offline`, `provision_keys` or
+  `provision_refused`, and the app says what to do for each; any other failure is `provision_failed`.
+- **The log reaches Diagnostics**: `base_logs` (PROTOCOL.md) gives the last 16 KiB of every container's log, and
+  PcDiagnostics puts them in its log zip as `containers/<name>.txt`.
 - **Without a network, or when it fails**, the container is still created and works. The shell opens as usual, a note says so, and the
   container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
   script in the background, once at each start of the container, until it works (it removes the file and writes
@@ -593,7 +605,7 @@ the launcher. The tab runs the command with a pty (`exec` with `argv` and `cwd`)
 ## Protocol
 
 [`containerd/PROTOCOL.md`](containerd/PROTOCOL.md) is the contract: one JSON object per line, `version`, `list`,
-`create`, `provision`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `usb_list`,
+`create`, `provision`, `start`, `stop`, `delete`, `rename`, `exec`, `kill`, `android_shell`, `resize`, `apps`, `icon`, `stats`, `base_logs`, `usb_list`,
 `usb_share`, `usb_unshare`, `disk_list`, `disk_share`, `disk_unshare`, progress events, fds by
 `SCM_RIGHTS`, error codes. Change it only together with `containerd/src/server.c`, `ContainerClient.kt` and this
 README.

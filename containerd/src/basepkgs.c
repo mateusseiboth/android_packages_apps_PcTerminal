@@ -6,11 +6,14 @@
 
 struct base_profile {
 	const char *prepare;  /* shell, before the first package command; may be empty */
-	const char *refresh;  /* the package lists (and, on Arch, the system: partial upgrades are not supported) */
+	const char *refresh;  /* the package lists (and, on Arch, the keyring the packages are checked with) */
 	const char *install;  /* the install command, no questions asked, ending where the package names go */
 	const char *core;     /* sound: all of it or the run fails */
 	const char *optional; /* Mesa and the media drivers: what the repositories do not have is skipped */
 };
+
+#define STRINGIFY(x) #x
+#define TO_STRING(x) STRINGIFY(x)
 
 /* ---- the package managers ------------------------------------------------------------------- */
 
@@ -20,7 +23,7 @@ struct base_profile {
 	"  export GNUPGHOME=/etc/pacman.d/gnupg\n"                                                             \
 	"  [ -f $GNUPGHOME/trustdb.gpg ] && [ -f $GNUPGHOME/pubring.kbx ] && exit 0\n"                         \
 	"  mkdir -p -m 700 $GNUPGHOME && chmod 700 $GNUPGHOME && pacman-key --init && pacman-key --populate\n" \
-	") 8>/run/pc-pacman-keyring.lock || exit 1\n"
+	") 8>/run/pc-pacman-keyring.lock || fail " TO_STRING(BASE_FAIL_KEYS) "\n"
 
 /*
  * Mesa for the host's GPU families, which a container cannot know in advance (the PC can be an Intel laptop, an
@@ -49,10 +52,16 @@ static const struct base_profile DNF = {
 	"mesa-vulkan-drivers mesa-va-drivers libva-intel-media-driver intel-media-driver libva-intel-driver",
 };
 
+/*
+ * An image's archlinux-keyring can be older than the keys that sign today's packages, and every package then fails
+ * with "unknown trust". The keyring is updated first, alone, as the Arch wiki says for this case; the rest of the
+ * system is upgraded by the first install (-Su with the sound packages, one transaction), so no package ever goes in
+ * against an older system: Arch does not support partial upgrades.
+ */
 static const struct base_profile PACMAN = {
 	PACMAN_KEYRING,
-	"pacman -Syu --noconfirm",
-	"pacman -S --needed --noconfirm",
+	"pacman -Sy --needed --noconfirm archlinux-keyring",
+	"pacman -Su --needed --noconfirm",
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa vulkan-intel vulkan-radeon vulkan-nouveau vulkan-swrast vulkan-virtio "
 	"intel-media-driver libva-intel-driver",
@@ -122,21 +131,46 @@ static const char *const LOCKS[] = {
 	"command -v flock >/dev/null 2>&1 && flock 9\n",
 };
 
+/*
+ * What the package managers print when a signature cannot be checked (pacman, apt, dnf, zypper, apk, xbps), and when
+ * a download fails. A failed step is named by the first that its log shows, else by the step itself. None of them
+ * is in the script's own commands, which the log also holds.
+ */
+#define KEY_ERRORS                                                                                             \
+	"unknown trust|marginal trust|PGP signature|could not be looked up remotely|NO_PUBKEY|EXPKEYSIG|KEYEXPIRED|" \
+	"BADSIG|is not signed|GPG check FAILED|OpenPGP check|signature verification failed|untrusted signature|"   \
+	"signature is not valid"
+#define DOWNLOAD_ERRORS                                                                                        \
+	"failed retrieving file|failed to synchronize|could not resolve|temporary failure resolving|"           \
+	"failed to fetch|failed to download|cannot download|curl error|network is unreachable|"                   \
+	"connection timed out|connection refused|temporary error|valid metadata not found"
+
+/* Before set -x: tracing stops before the log is searched, so the search never finds its own command line. */
+#define FAIL_FUNCTIONS                                                                                           \
+	"fail() { echo $1 >/" BASE_FAILED "; exit $1; }\n"                                                      \
+	"fail_for() {\n"                                                                                         \
+	"  { set +x; } 2>/dev/null\n"                                                                            \
+	"  grep -qiE '" KEY_ERRORS "' /" BASE_LOG " && fail " TO_STRING(BASE_FAIL_KEYS) "\n"                       \
+	"  grep -qiE '" DOWNLOAD_ERRORS "' /" BASE_LOG " && fail " TO_STRING(BASE_FAIL_REFRESH) "\n"               \
+	"  fail $1\n"                                                                                             \
+	"}\n"
+
 /* The optional packages go all together first, then one by one when the repository lacks a name (apt and dnf
  * refuse the whole transaction for one unknown package). */
 int build_base_script(const struct base_profile *p, int is_waited, char *out, size_t cap)
 {
 	int n = snprintf(out, cap,
 			 "mkdir -p /var/log /var/lib/pc-containerd /run\n"
-			 "exec >/var/log/pc-base-packages.log 2>&1\n"
+			 "exec >/" BASE_LOG " 2>&1\n"
+			 FAIL_FUNCTIONS
 			 "set -x\n"
 			 "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
 			 "exec 9>/run/pc-base-packages.lock\n"
 			 "%s"
-			 "rm -f /" BASE_DONE "\n"
+			 "rm -f /" BASE_DONE " /" BASE_FAILED "\n"
 			 "%s\n"
-			 "%s || exit 1\n"
-			 "%s %s || exit 1\n"
+			 "%s || fail_for " TO_STRING(BASE_FAIL_REFRESH) "\n"
+			 "%s %s || fail_for " TO_STRING(BASE_FAIL_INSTALL) "\n"
 			 "%s %s || for p in %s; do %s $p || echo \"not installed: $p\"; done\n"
 			 "rm -f /" BASE_TODO "\n"
 			 ": > /" BASE_DONE "\n",

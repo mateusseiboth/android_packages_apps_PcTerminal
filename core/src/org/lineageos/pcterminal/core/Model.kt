@@ -96,6 +96,9 @@ enum class ContainerError(val code: String) {
     SHARE_FAILED("share_failed"),
     UNSUPPORTED("unsupported"),
     PROVISION_FAILED("provision_failed"),
+    PROVISION_OFFLINE("provision_offline"),
+    PROVISION_KEYS("provision_keys"),
+    PROVISION_REFUSED("provision_refused"),
     IO("io"),
     CANCELLED("cancelled"),
     UNREACHABLE("unreachable"),
@@ -107,6 +110,11 @@ enum class ContainerError(val code: String) {
         fun fromCode(code: Any?) = entries.firstOrNull { it.code == code } ?: IO
     }
 }
+
+private val PROVISION_REASONS = setOf(ContainerError.PROVISION_OFFLINE, ContainerError.PROVISION_KEYS, ContainerError.PROVISION_REFUSED)
+
+/** What a failed provision tells the person: the reason the daemon found, else only that it failed. */
+fun ContainerError.toProvisionError(): ContainerError = takeIf { it in PROVISION_REASONS } ?: ContainerError.PROVISION_FAILED
 
 sealed interface DaemonResult<T> {
     data class Ok<T>(val value: T) : DaemonResult<T>

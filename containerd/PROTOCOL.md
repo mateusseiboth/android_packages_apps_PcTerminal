@@ -114,8 +114,20 @@ its PulseAudio server, and Mesa's OpenGL, Vulkan and VA-API drivers. Starts the 
 which takes minutes: the connection stays quiet meanwhile and at most half an hour. On success the pending file is gone,
 the session starts (so PipeWire runs) and the reply is as `start`'s. It also works, and runs again, on a container
 that is not pending. A distribution without a table answers ok and changes nothing. Errors: `not_found`,
-`start_failed`, `bad_request`, `provision_failed` (the packages could not be installed: no network, a repository
-that does not answer; the log is `/var/log/pc-base-packages.log` in the container).
+`start_failed`, `bad_request`, and when the packages could not be installed (the log is
+`/var/log/pc-base-packages.log` in the container, see `base_logs`): `provision_offline` (the package lists or the
+packages could not be downloaded), `provision_keys` (a signature could not be checked: the container's keyring is out
+of date), `provision_refused` (the package manager refused the sound packages), and `provision_failed` for anything
+else (the script could not run, or failed without saying why).
+
+### `base_logs`
+
+`{"id":5,"cmd":"base_logs"}` -> `{"id":5,"ok":true,"logs":[{"name":"arch","distro":"archlinux","log":"+ pacman -Sy ...\n"}]}`
+
+The end of every container's sound and graphics log (`/var/log/pc-base-packages.log`, see `provision`), for bug
+reports (PcDiagnostics puts them in its log zip): at most its last 16 KiB, from the first whole line. Only the caller's
+Android user's containers, running or not; a container without the file (or where it is not a regular file) is left
+out. A daemon older than this answers `bad_request`.
 
 ### `network`
 
@@ -478,6 +490,9 @@ gives the volumes back to vold afterwards. Errors: `not_found`, `busy`, `share_f
 | `start_failed` | the container could not be started |
 | `exec_failed` | the command could not be run |
 | `provision_failed` | the sound and graphics packages could not be installed |
+| `provision_offline` | the same, because the package lists or the packages could not be downloaded |
+| `provision_keys` | the same, because a package signature could not be checked (an old keyring) |
+| `provision_refused` | the same, because the package manager refused the sound packages |
 | `no_icon` | the app has no icon file |
 | `not_running` | the container must be running |
 | `no_device` | no such USB device or disk |

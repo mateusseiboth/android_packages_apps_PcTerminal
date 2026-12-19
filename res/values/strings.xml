@@ -65,7 +65,10 @@
     <string name="error_unreachable">The container service is not running. Restart the PC and try again.</string>
     <string name="error_start">The container did not start. Try again or restart the PC.</string>
     <string name="error_exec">The terminal did not open. Try again.</string>
-    <string name="error_provision">Sound and graphics could not be installed. Check the internet. They will be tried again when the container starts.</string>
+    <string name="error_provision">Sound and graphics could not be installed. Try again later. They will be tried again when the container starts.</string>
+    <string name="error_provision_offline">Sound and graphics could not be downloaded. Check the internet connection and try again.</string>
+    <string name="error_provision_keys">The package keys of this container are out of date. Update its keyring in the terminal and try again.</string>
+    <string name="error_provision_refused">The package manager of this container did not install sound and graphics. Update the container in the terminal and try again.</string>
     <string name="error_running">Stop the container first.</string>
     <string name="error_exists">This name is in use. Choose another one.</string>
     <string name="error_bad_name">Use lowercase letters, numbers and hyphens.</string>

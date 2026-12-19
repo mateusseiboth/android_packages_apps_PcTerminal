@@ -65,7 +65,10 @@
     <string name="error_unreachable">容器服务未运行，请重启电脑后重试。</string>
     <string name="error_start">容器未能启动，请重试或重启电脑。</string>
     <string name="error_exec">未能打开终端，请重试。</string>
-    <string name="error_provision">未能安装声音和图形组件，请检查网络。容器下次启动时将重试。</string>
+    <string name="error_provision">未能安装声音和图形组件。请稍后重试。容器下次启动时将重试。</string>
+    <string name="error_provision_offline">未能下载声音和图形组件。请检查网络连接后重试。</string>
+    <string name="error_provision_keys">此容器的软件包密钥已过期。请在终端中更新其密钥环后重试。</string>
+    <string name="error_provision_refused">此容器的软件包管理器未能安装声音和图形组件。请在终端中更新容器后重试。</string>
     <string name="error_running">请先停止该容器。</string>
     <string name="error_exists">该名称已被使用，请换一个名称。</string>
     <string name="error_bad_name">只能使用小写字母、数字和连字符。</string>
