@@ -125,9 +125,11 @@ else (the script could not run, or failed without saying why).
 `{"id":5,"cmd":"base_logs"}` -> `{"id":5,"ok":true,"logs":[{"name":"arch","distro":"archlinux","log":"+ pacman -Sy ...\n"}]}`
 
 The end of every container's sound and graphics log (`/var/log/pc-base-packages.log`, see `provision`), for bug
-reports (PcDiagnostics puts them in its log zip): at most its last 16 KiB, from the first whole line. Only the caller's
-Android user's containers, running or not; a container without the file (or where it is not a regular file) is left
-out. A daemon older than this answers `bad_request`.
+reports (PcDiagnostics puts them in its log zip): at most its last 16 KiB, from the first whole line. After it, under a
+`--- /var/tmp/pc-portal.log ---` line, the last 8 KiB of the session's portal log (PcWayland's pc-portal and the
+screen casts it starts write there; the session's pieces otherwise have their output on `/dev/null`). Only the
+caller's Android user's containers, running or not; a container with neither file (or where they are not regular
+files) is left out. A daemon older than this answers `bad_request`.
 
 ### `network`
 

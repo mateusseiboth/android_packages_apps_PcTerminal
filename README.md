@@ -249,7 +249,8 @@ How it runs:
   download error 10, whichever step it was. `provision` answers `provision_offline`, `provision_keys` or
   `provision_refused`, and the app says what to do for each; any other failure is `provision_failed`.
 - **The log reaches Diagnostics**: `base_logs` (PROTOCOL.md) gives the last 16 KiB of every container's log, and
-  PcDiagnostics puts them in its log zip as `containers/<name>.txt`.
+  PcDiagnostics puts them in its log zip as `containers/<name>.txt`. The end of the session's portal log
+  (`/var/tmp/pc-portal.log`: pc-portal and its screen casts) follows it there.
 - **Without a network, or when it fails**, the container is still created and works. The shell opens as usual, a note says so, and the
   container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
   script in the background, once at each start of the container, until it works (it removes the file and writes

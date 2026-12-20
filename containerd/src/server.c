@@ -49,6 +49,9 @@
 #define TERMINAL_MAX 1000
 #define BACKUP_ZSTD_LEVEL 3
 #define BASE_LOG_TAIL 16384 /* bytes of each container's base package log in base_logs */
+/* PcWayland's pc-portal and the screen casts it starts write here (x11/pc-portal): its end follows the base log. */
+#define PORTAL_LOG "var/tmp/pc-portal.log"
+#define PORTAL_LOG_TAIL 8192
 
 struct request {
 	struct server *s;
@@ -908,20 +911,17 @@ static const char *handle_provision(struct request *q)
 	return NULL;
 }
 
-/* The end of the container's sound and graphics log (basepkgs.h) in out, from its first whole line; NULL when it has
- * none. A container's root writes the file: only a regular one is read, and a pipe never blocks the daemon. */
-static const char *read_base_log(struct request *q, const struct container *c, char *out, size_t cap)
+/* The end of a log of the container (rel, in its rootfs) in out, from its first whole line; NULL when it has none. A
+ * container's process writes the file: only a regular one is read, and a pipe never blocks the daemon. */
+static const char *read_log_tail(int root, const char *rel, char *out, size_t cap)
 {
 	struct stat st;
-	int root = open_rootfs(q, c);
-	int fd = root >= 0 ? open_in_root(root, BASE_LOG, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0) : -1;
+	int fd = root >= 0 ? open_in_root(root, rel, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0) : -1;
 	int is_file = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode);
 	off_t start = is_file && st.st_size >= (off_t)cap ? st.st_size - (off_t)(cap - 1) : 0;
 	ssize_t n = is_file ? pread(fd, out, cap - 1, start) : -1;
 	if (fd >= 0)
 		close(fd);
-	if (root >= 0)
-		close(root);
 	if (n < 0)
 		return NULL;
 	out[n] = 0;
@@ -929,18 +929,35 @@ static const char *read_base_log(struct request *q, const struct container *c, c
 	return line ? line + 1 : out;
 }
 
-/* The base package logs of the user's containers, for the Diagnostics log zip. */
+/* The container's logs for Diagnostics: its sound and graphics log (basepkgs.h), then the portal's; NULL when it has
+ * neither. */
+static const char *read_container_logs(struct request *q, const struct container *c, char *out, size_t cap)
+{
+	static char base[BASE_LOG_TAIL], portal[PORTAL_LOG_TAIL];
+	int root = open_rootfs(q, c);
+	const char *base_log = read_log_tail(root, BASE_LOG, base, sizeof base);
+	const char *portal_log = read_log_tail(root, PORTAL_LOG, portal, sizeof portal);
+	if (root >= 0)
+		close(root);
+	if (!base_log && !portal_log)
+		return NULL;
+	snprintf(out, cap, "%s%s%s", base_log ? base_log : "", portal_log ? "\n--- /" PORTAL_LOG " ---\n" : "",
+		 portal_log ? portal_log : "");
+	return out;
+}
+
+/* The logs of the user's containers, for the Diagnostics log zip. */
 static const char *handle_base_logs(struct request *q)
 {
 	static struct container list[CONTAINERS_MAX];
-	static char text[BASE_LOG_TAIL];
+	static char text[BASE_LOG_TAIL + PORTAL_LOG_TAIL + 64];
 	int n = list_containers(&q->st, q->user, list, CONTAINERS_MAX);
 	struct jw w;
 	begin_reply(q, &w);
 	jw_key(&w, "logs");
 	jw_begin_array(&w);
 	for (int i = 0; i < n; i++) {
-		const char *log = read_base_log(q, &list[i], text, sizeof text);
+		const char *log = read_container_logs(q, &list[i], text, sizeof text);
 		if (!log)
 			continue;
 		jw_begin_object(&w);
