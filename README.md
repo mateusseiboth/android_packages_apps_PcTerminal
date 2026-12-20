@@ -232,6 +232,25 @@ is a few megabytes, and Mesa's shared LLVM is installed once either way. `xdg-de
 frontend that lets apps reach the bundle's pc-portal (screen sharing, Android's file picker, screenshots). Debian's `intel-media-va-driver` is the
 free build; the one with the non-free firmware features is `intel-media-va-driver-non-free` (not installed).
 
+**Video on the GPU (VA-API).** OBS ("Hardware (VA-API)" / "FFmpeg VAAPI"), ffmpeg (`-vaapi_device /dev/dri/renderD128`),
+kdenlive and the browsers' WebRTC encode and decode through libva. The container already has the host's
+`/dev/dri` (mode 0666, mounts.c) and the distro's Mesa; the base packages add the VA-API drivers and libva's
+`vainfo` to check them. Nothing in the `exec` environment names a driver: libva picks it from the render node's kernel
+driver (`i915`, `xe`: `iHD`, then `i965`; `amdgpu`: `radeonsi`), and the bundle's Mesa paths stay in Xwayland's own
+environment. Nvidia on nouveau has no VA-API encoder. The VA-API packages per family:
+
+| Family | Packages | H.264 and HEVC encoding |
+| --- | --- | --- |
+| Debian, Ubuntu | `mesa-va-drivers`, `intel-media-va-driver`, `i965-va-driver`, `vainfo` | in Mesa (built with every codec); Intel's free build encodes AVC from Broxton on and HEVC from Ice Lake on, the rest needs `intel-media-va-driver-non-free` (Debian non-free, Ubuntu multiverse) |
+| Fedora and the RHEL family | `mesa-va-drivers` (from Fedora 44, part of `mesa-dri-drivers`), `libva-intel-media-driver`, `libva-utils`; `intel-media-driver` and `libva-intel-driver` only with RPM Fusion | Fedora's Mesa is built without them (patents): AMD needs RPM Fusion free's `mesa-va-drivers-freeworld`, which the person adds |
+| Arch, CachyOS | `mesa` (provides `libva-mesa-driver`), `intel-media-driver`, `libva-intel-driver`, `libva-utils` | in Mesa |
+| Alpine | `mesa-va-gallium`, `intel-media-driver`, `libva-intel-driver`, `libva-utils` | in Mesa |
+| openSUSE | `Mesa-libva`, `intel-media-driver`, `intel-vaapi-driver`, `libva-utils` | openSUSE's Mesa is built without them (patents): AMD needs Packman's Mesa, which the person adds |
+| Void | `mesa-vaapi`, `intel-media-driver`, `libva-intel-driver`, `libva-utils` | in Mesa; Intel's free build has the same limits as Debian's |
+
+No third-party repository is ever added. To check a container: `vainfo` lists `VAProfileH264Main : VAEntrypointEncSlice`
+(or `EncSliceLP`) and `VAProfileHEVCMain : VAEntrypointEncSlice` when the GPU can encode them.
+
 How it runs:
 
 - **At creation**, after the root file system is extracted, the app asks `provision` (PROTOCOL.md). The daemon
