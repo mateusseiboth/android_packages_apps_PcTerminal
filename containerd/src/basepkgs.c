@@ -9,7 +9,7 @@ struct base_profile {
 	const char *refresh;  /* the package lists (and, on Arch, the keyring the packages are checked with) */
 	const char *install;  /* the install command, no questions asked, ending where the package names go */
 	const char *core;     /* sound: all of it or the run fails */
-	const char *optional; /* Mesa and the media drivers: what the repositories do not have is skipped */
+	const char *optional; /* Mesa, the media drivers and the portal: what the repositories do not have is skipped */
 };
 
 #define STRINGIFY(x) #x
@@ -31,7 +31,9 @@ struct base_profile {
  * common driver is installed, a few megabytes each besides the shared LLVM. OpenGL and EGL are Mesa's
  * Gallium/DRI drivers (iris, crocus, radeonsi, r600, nouveau, virgl, llvmpipe as the fallback); Vulkan is anv
  * and hasvk (Intel), radv (AMD), nvk (Nvidia), venus (virtual machines) and lavapipe; VA-API is Mesa's for AMD
- * and Nvidia, intel-media-driver for Broadwell and newer Intel and i965 for the older ones.
+ * and Nvidia, intel-media-driver for Broadwell and newer Intel and i965 for the older ones. xdg-desktop-portal is the
+ * frontend of the bundle's pc-portal (PcWayland's README, "Portals"): screen sharing (OBS, browsers), Android's file
+ * picker, screenshots and printing reach Android only through it. Every family names it the same.
  */
 
 static const struct base_profile APT = {
@@ -40,7 +42,8 @@ static const struct base_profile APT = {
 	"apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold",
 	"pipewire pipewire-pulse wireplumber",
 	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
-	"libegl1 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver",
+	"libegl1 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver "
+	"xdg-desktop-portal",
 };
 
 static const struct base_profile DNF = {
@@ -49,7 +52,8 @@ static const struct base_profile DNF = {
 	"dnf -y --setopt=install_weak_deps=False install",
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa pulseaudio-libs mesa-dri-drivers mesa-libEGL mesa-libgbm mesa-libGL libwayland-egl "
-	"mesa-vulkan-drivers mesa-va-drivers libva-intel-media-driver intel-media-driver libva-intel-driver",
+	"mesa-vulkan-drivers mesa-va-drivers libva-intel-media-driver intel-media-driver libva-intel-driver "
+	"xdg-desktop-portal",
 };
 
 /*
@@ -64,7 +68,7 @@ static const struct base_profile PACMAN = {
 	"pacman -Su --needed --noconfirm",
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa vulkan-intel vulkan-radeon vulkan-nouveau vulkan-swrast vulkan-virtio "
-	"intel-media-driver libva-intel-driver",
+	"intel-media-driver libva-intel-driver xdg-desktop-portal",
 };
 
 static const struct base_profile APK = {
@@ -74,7 +78,7 @@ static const struct base_profile APK = {
 	"pipewire pipewire-pulse wireplumber",
 	"pipewire-alsa libpulse mesa-dri-gallium mesa-egl mesa-gbm mesa-gl wayland-libs-egl mesa-vulkan-intel "
 	"mesa-vulkan-ati mesa-vulkan-nouveau mesa-vulkan-swrast mesa-vulkan-virtio mesa-va-gallium intel-media-driver "
-	"libva-intel-driver",
+	"libva-intel-driver xdg-desktop-portal",
 };
 
 static const struct base_profile ZYPPER = {
@@ -84,7 +88,7 @@ static const struct base_profile ZYPPER = {
 	"pipewire pipewire-pulseaudio wireplumber",
 	"pipewire-alsa libpulse0 Mesa-dri Mesa-libEGL1 Mesa-libGL1 libgbm1 libwayland-egl1 libvulkan_intel "
 	"libvulkan_radeon libvulkan_nouveau libvulkan_virtio libvulkan_lvp Mesa-gallium Mesa-libva intel-media-driver "
-	"libva-intel-driver",
+	"libva-intel-driver xdg-desktop-portal",
 };
 
 /* Void is not checked against its repository: the sound packages are the ones its handbook names. */
@@ -94,7 +98,7 @@ static const struct base_profile XBPS = {
 	"xbps-install -y",
 	"pipewire wireplumber",
 	"libpulse alsa-pipewire mesa-dri libEGL libgbm libGL mesa-vulkan-intel mesa-vulkan-radeon mesa-vulkan-lvp "
-	"mesa-vaapi intel-media-driver libva-intel-driver",
+	"mesa-vaapi intel-media-driver libva-intel-driver xdg-desktop-portal",
 };
 
 /* ---- the distributions ---------------------------------------------------------------------- */

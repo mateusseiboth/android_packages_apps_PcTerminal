@@ -122,7 +122,7 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | session bus, else | `/run/pc-x11/bin/dbus-daemon --config-file=/run/pc-x11/share/dbus-1/session.conf --address=unix:path=/run/user/1000/bus --nofork` | nothing: the X11 bundle |
 | system tray | `/run/pc-x11/bin/pc-tray`, which shows the apps' tray icons in Android's status bar | nothing: the X11 bundle |
 | notifications | `/run/pc-x11/bin/pc-notifications`, the session bus's `org.freedesktop.Notifications`, which shows the apps' notifications in Android | nothing: the X11 bundle |
-| portal | `/run/pc-x11/bin/pc-portal`, the backend of xdg-desktop-portal: Android's file picker, screenshots, printing, keeping the screen on, Android's look | nothing: the X11 bundle; `xdg-desktop-portal` for apps to reach it |
+| portal | `/run/pc-x11/bin/pc-portal`, the backend of xdg-desktop-portal: Android's file picker, screenshots, screen sharing, printing, keeping the screen on, Android's look | nothing: the X11 bundle; `xdg-desktop-portal` (a base package, below) for apps to reach it |
 | Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
 | sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo`, at most once per start | the package manager and a network |
@@ -144,7 +144,9 @@ Host trials (`--rootless`) map only container root, so they start no session.
   containers playing at once, and records the microphone into `.in` only while the source reads it (PcWayland's
   README, "Audio"). PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
 - **The X11 bundle.** `/system_ext/pc-x11`, bind-mounted read-only at `/run/pc-x11` in every container: Xwayland
-  (with glamor, DRI3 and GLX, and its own Mesa with every Gallium driver), xwayland-satellite, xkbcomp with the XKB data, dbus-daemon, pc-tray and pc-tray-x11,
+  (with glamor, DRI3 and GLX, and its own Mesa with every Gallium driver), xwayland-satellite, xkbcomp with the XKB data, dbus-daemon, pc-tray, pc-tray-x11,
+  pc-notifications, pc-portal and pc-screencast (with libpipewire, its client modules, SPA's plugins and
+  `share/pipewire/client.conf`, which its launcher points it at),
   each with its libraries and its own `ld.so` (`packages/apps/PcWayland/x11`), so they run on any distro and libc,
   `xdg-open`, a shell script, and the portal's data (`share/xdg-desktop-portal`, pc-portal's D-Bus service, the
   "Android" desktop entry).
@@ -166,11 +168,17 @@ Host trials (`--rootless`) map only container root, so they start no session.
   minute for the session bus and, as long as it takes, for the compositor, keeping the notifications
   meanwhile.
 - **Portals.** `pc-portal` serves `org.freedesktop.impl.portal.desktop.capivaos` on the session bus for the
-  distro's `xdg-desktop-portal` (installed with Flatpak, or `dnf install xdg-desktop-portal`), which the default
-  `exec` environment points at the bundle's backends and `capivaos-portals.conf` (`XDG_CURRENT_DESKTOP=CapivaOS`,
-  `XDG_DESKTOP_PORTAL_DIR=/run/pc-x11/share/xdg-desktop-portal/portals`). Flatpak apps, Chrome and GTK apps get
-  Android's document picker, print dialog and screenshots, and Android's dark mode and accent (PcWayland's README,
-  "Portals"). Secrets need the distro's `gnome-keyring`.
+  distro's `xdg-desktop-portal` (a base package of every new container, below; Flatpak pulls it in too; in an
+  older container, "Install sound and graphics" in the manager or `dnf install xdg-desktop-portal`), which the
+  default `exec` environment points at the bundle's backends and `capivaos-portals.conf`
+  (`XDG_CURRENT_DESKTOP=CapivaOS`, `XDG_DESKTOP_PORTAL_DIR=/run/pc-x11/share/xdg-desktop-portal/portals`). Flatpak
+  apps, Chrome and GTK apps get Android's document picker, print dialog and screenshots, and Android's dark mode and
+  accent (PcWayland's README, "Portals"). Secrets need the distro's `gnome-keyring`.
+- **Screen sharing.** The portal's ScreenCast gives OBS ("Screen Capture (PipeWire)"), browsers and video calls
+  the whole Android screen: once the person agrees in Android's dialog, pc-portal starts the bundle's
+  `pc-screencast` with the socket Android sent, and it publishes the screen as a `Video/Source` node in the
+  container's PipeWire (the `sound` piece). It ends with the notification's Stop or when the app stops sharing.
+  The dmabufs and the socket come from PcWayland (`system_app`): see SELinux in `pc_containerd.te`.
 - **Flatpak.** It installs nothing without a system bus, so every container gets one (the bundle's dbus-daemon
   under the name `pc-system-bus`, so the daemon tells it from the session's; services own names as their
   `system.d` files allow, and nothing is activated). A person's `flatpak install` goes to their own
@@ -220,7 +228,8 @@ libraries (Gallium: iris and crocus for Intel, radeonsi and r600 for AMD, nouvea
 fallback), the Vulkan drivers (anv and hasvk, radv, nvk, venus, lavapipe) and the VA-API drivers (Mesa's for AMD and
 Nvidia, `intel-media-driver` for Broadwell and newer, `i965` for older Intel). Every driver is installed, whatever
 the GPU: a container cannot know where it will run (a laptop, a desktop, a virtual machine, a restored backup), each
-is a few megabytes, and Mesa's shared LLVM is installed once either way. Debian's `intel-media-va-driver` is the
+is a few megabytes, and Mesa's shared LLVM is installed once either way. `xdg-desktop-portal` is optional too: the
+frontend that lets apps reach the bundle's pc-portal (screen sharing, Android's file picker, screenshots). Debian's `intel-media-va-driver` is the
 free build; the one with the non-free firmware features is `intel-media-va-driver-non-free` (not installed).
 
 How it runs:

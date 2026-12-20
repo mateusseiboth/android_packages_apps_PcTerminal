@@ -1,6 +1,6 @@
 /*
  * Sound and graphics for every new container (README, "Sound and graphics"): PipeWire with its PulseAudio
- * server and the distro's Mesa drivers, installed with the distro's own package manager. One table, here, says
+ * server, the distro's Mesa drivers and xdg-desktop-portal, installed with the distro's own package manager. One table, here, says
  * what each distribution gets; session.c runs the script it builds.
  */
 #pragma once
