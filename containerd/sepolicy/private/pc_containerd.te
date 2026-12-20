@@ -41,6 +41,16 @@ allow pc_containerd { input_device kvm_device }:dir { search getattr };
 # /dev/kvm is crosvm's alone (crosvm.te neverallow): its getattr runs while SELinux is permissive.
 allow pc_containerd input_device:chr_file getattr;
 
+# Screen casts (PcWayland's BRIDGE.md, "The cast socket"): PcWayland (system_app) sends pc-portal one end of a
+# SOCK_SEQPACKET socketpair it made, which pc-screencast then reads and writes, and sends on it the dmabufs of the
+# gralloc's buffers (made by the allocator service), which pc-screencast hands to PipeWire, maps and syncs
+# (DMA_BUF_IOCTL_SYNC) for the copy fallback. The container processes run in pc_containerd. Not in an AOSP
+# neverallow. Still to check once enforcing: the label of the dmabuf files themselves (read, map and ioctl on
+# them), which depends on the kernel's and the allocator's labelling.
+allow pc_containerd system_app:fd use;
+allow pc_containerd system_app:unix_stream_socket { read write getattr getopt setopt shutdown };
+allow pc_containerd hal_graphics_allocator:fd use;
+
 # TODO enforcing. What the service does that AOSP's neverallows forbid to a coredomain or that needs new
 # rules (README, "SELinux"):
 #   mounting proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and bind mounts below /data/linux (domain.te:
