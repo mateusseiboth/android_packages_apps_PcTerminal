@@ -77,6 +77,22 @@ private val SPECIAL_KEYS = mapOf(
  */
 class KeyHandler(private val isShiftArrowsSwitchingTabs: () -> Boolean, private val onShortcut: (Shortcut) -> Unit) {
     private var deadAccent = 0
+    // Keys whose press was taken before the input method: their release is taken too, so it never reaches it alone.
+    private val takenBeforeIme = mutableSetOf<Int>()
+
+    /**
+     * Ctrl and Alt combinations, before the input method sees them (#468). A keyboard app that types a non-Latin
+     * language from the hardware keys (Gboard in Russian) turns Ctrl+U into the text "г": the terminal takes the
+     * combination from the key itself instead, as on any layout. Ctrl+Space stays with Android, which switches
+     * the language with it. True when the key was used.
+     */
+    fun onKeyBeforeIme(event: KeyEvent, session: TerminalSession): Boolean {
+        if (event.action == KeyEvent.ACTION_UP) return takenBeforeIme.remove(event.keyCode)
+        if (event.action != KeyEvent.ACTION_DOWN || !isCombination(event)) return false
+        val isUsed = onKeyDown(event, session)
+        if (isUsed) takenBeforeIme.add(event.keyCode)
+        return isUsed
+    }
 
     /** True when the key was used. */
     fun onKeyDown(event: KeyEvent, session: TerminalSession): Boolean {
@@ -101,7 +117,7 @@ class KeyHandler(private val isShiftArrowsSwitchingTabs: () -> Boolean, private 
 
     private fun sendCharacter(event: KeyEvent, modifiers: KeyModifiers, session: TerminalSession): Boolean {
         val meta = event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_LEFT_ON).inv()
-        val unicode = event.getUnicodeChar(meta)
+        val unicode = characterOf(event, meta, modifiers)
         if (unicode == 0) return false
         if (unicode and KeyCharacterMap.COMBINING_ACCENT != 0) {
             deadAccent = unicode and KeyCharacterMap.COMBINING_ACCENT_MASK
@@ -112,6 +128,29 @@ class KeyHandler(private val isShiftArrowsSwitchingTabs: () -> Boolean, private 
         session.sendText(String(Character.toChars(composed)), modifiers)
         return true
     }
+
+    /**
+     * What the key types. With Ctrl or Alt held, a key that types a non-Latin character in the person's layout
+     * (Russian, Greek, Arabic) gives the Latin one of the same key, as other terminals do: Ctrl+U is Ctrl-U in
+     * every layout.
+     */
+    private fun characterOf(event: KeyEvent, meta: Int, modifiers: KeyModifiers): Int {
+        val unicode = event.getUnicodeChar(meta)
+        if (!(modifiers.ctrl || modifiers.alt) || unicode in ASCII) return unicode
+        return LATIN_KEYS.get(event.keyCode, meta).takeIf { it in ASCII } ?: unicode
+    }
+}
+
+private val ASCII = 1..0x7F
+
+/** Android's built-in US layout: the Latin character of each key. */
+private val LATIN_KEYS: KeyCharacterMap by lazy { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) }
+
+/** Ctrl or the left Alt held, other than Ctrl+Space (Android's language switch) and the modifier keys themselves. */
+private fun isCombination(event: KeyEvent): Boolean {
+    if (KeyEvent.isModifierKey(event.keyCode)) return false
+    if (!event.isCtrlPressed && !event.isLeftAltPressed()) return false
+    return !(event.keyCode == KeyEvent.KEYCODE_SPACE && !event.isLeftAltPressed())
 }
 
 private fun KeyEvent.isLeftAltPressed(): Boolean = metaState and KeyEvent.META_ALT_LEFT_ON != 0
