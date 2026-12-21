@@ -37,7 +37,10 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   programs in the terminal get those keys), Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+Shift+A select all, Shift+PageUp/PageDown or the mouse wheel
   scroll back. A scroll bar on the right edge shows where the view is in the scrollback: drag its thumb, or click
   the track above or below it to scroll a page. It is hidden when there is no scrollback and on the alternate
-  screen. Dead keys (ABNT2 accents) compose.
+  screen. Dead keys (ABNT2 accents) compose. Ctrl and Alt combinations come from the key, not from the language
+  the keyboard app types (#468): with Russian or another non-Latin language on, Ctrl+U and Ctrl+C are still
+  Ctrl-U and Ctrl-C. The terminal takes them before the input method, which would type the letter of the
+  active language instead; Ctrl+Space stays with Android, which switches the language with it.
 - Drop-down: F12 brings the window down along the top of the screen (full width, half the height) and sends it
   back, as Yakuake does. It sends the window back only when the terminal is already the front task (focused
   for half a second or more, since the key's own launch also brings it forward); a window behind others comes

@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -162,6 +163,11 @@ private fun TerminalCanvas(
             .focusRequester(focus)
             .softKeyboardInput(keyboard, tab.session, keys) { state.scrollToBottom() }
             .focusable()
+            .onInterceptKeyBeforeSoftKeyboard { event ->
+                val used = keys.onKeyBeforeIme(event.nativeKeyEvent, tab.session)
+                if (used && event.type == KeyEventType.KeyDown) state.scrollToBottom()
+                used
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val used = keys.onKeyDown(event.nativeKeyEvent, tab.session)
