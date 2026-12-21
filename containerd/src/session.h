@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include "desktop.h"
 #include "settings.h"
 #include "sysops.h"
 
@@ -27,6 +28,10 @@ struct session_target {
 
 /* The number of pieces started. Missing programs and failed starts are skipped, never an error. */
 int start_session(const struct session_target *t);
+/* The XDG Autostart entries (autostart.h) of the container's user and its distro, places being the rootfs and the
+ * home as the menu reads them: once per run of the container, as the user with the exec environment, after the
+ * session bus and X11 are up. Call it after start_session when the container has just started. */
+void run_autostart(const struct session_target *t, const struct app_places *places);
 /* Android's time zone in /etc/localtime, and dark mode, the accent and the pointer size in GSettings (as the
  * container's user): at a container's start and when the settings change. The language goes in LANG and the
  * locale piece above. */

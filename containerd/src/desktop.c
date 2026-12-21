@@ -173,7 +173,7 @@ struct entry_keys {
 	char type[32], name[256], exec[1024], icon[256], categories[512], keywords[512], mime_types[8192];
 	char startup_wm_class[128], path[256], try_exec[512], flatpak[128], actions[512];
 	char only_show_in[256], not_show_in[256];
-	char no_display[8], hidden[8], terminal[8];
+	char no_display[8], hidden[8], terminal[8], autostart_enabled[8];
 };
 
 struct action_keys {
@@ -228,6 +228,7 @@ static int find_entry_slot(struct entry_keys *k, const char *key, struct key_slo
 		SLOT("NoDisplay", 0, k->no_display),
 		SLOT("Hidden", 0, k->hidden),
 		SLOT("Terminal", 0, k->terminal),
+		SLOT("X-GNOME-Autostart-enabled", 0, k->autostart_enabled),
 	};
 	return pick_slot(SLOTS, sizeof SLOTS / sizeof *SLOTS, key, slot);
 }
@@ -346,9 +347,10 @@ static int has_item(const char *list, const char *item)
 	return each_item(list, is_same_text, (void *)item);
 }
 
-/* This desktop's names for OnlyShowIn/NotShowIn: none, as containers have no XDG_CURRENT_DESKTOP; so an
- * entry only for named desktops is not shown (as GLib does without one) and NotShowIn hides nothing. */
-static const char *const DESKTOP_NAMES[] = { NULL };
+/* This desktop's names for OnlyShowIn/NotShowIn: the XDG_CURRENT_DESKTOP of the exec environment (runtime.c), so
+ * the menu and the autostart entries pick what GLib in the container picks: an entry only for other desktops
+ * (GNOME, KDE, XFCE) is left out. */
+static const char *const DESKTOP_NAMES[] = { "CapivaOS", NULL };
 
 static int is_for_this_desktop(const struct entry_keys *k)
 {
@@ -394,12 +396,18 @@ static int is_shown_application(const struct entry_keys *k)
 	return !strcmp(k->type, "Application") && *k->exec && *k->name && strcmp(k->hidden, "true") && is_for_this_desktop(k);
 }
 
-int parse_desktop_file(const char *text, const char *locale, struct desktop_app *app)
+static const struct entry_file *read_entry_file(const char *text, const char *locale)
 {
 	static struct entry_file f;
 	memset(&f, 0, sizeof f);
 	read_groups(text, locale, &f);
-	const struct entry_keys *k = &f.entry;
+	return &f;
+}
+
+int parse_desktop_file(const char *text, const char *locale, struct desktop_app *app)
+{
+	const struct entry_file *f = read_entry_file(text, locale);
+	const struct entry_keys *k = &f->entry;
 	if (!is_shown_application(k))
 		return -1;
 	*app = (struct desktop_app){ .terminal = !strcmp(k->terminal, "true"), .no_display = !strcmp(k->no_display, "true") };
@@ -413,8 +421,30 @@ int parse_desktop_file(const char *text, const char *locale, struct desktop_app 
 	snprintf(app->path, sizeof app->path, "%s", k->path);
 	snprintf(app->flatpak, sizeof app->flatpak, "%s", k->flatpak);
 	snprintf(app->try_exec, sizeof app->try_exec, "%.255s", k->try_exec);
-	struct action_fill fill = { &f, app };
+	struct action_fill fill = { f, app };
 	each_item(k->actions, add_action, &fill);
+	return 0;
+}
+
+/* XDG Autostart: an application of this desktop, not Hidden and not turned off by X-GNOME-Autostart-enabled=false
+ * (GNOME's key, which the portal's Background frontend and most apps write). Name is not needed. */
+static int is_autostarted(const struct entry_keys *k)
+{
+	return !strcmp(k->type, "Application") && *k->exec && strcmp(k->hidden, "true") && strcmp(k->autostart_enabled, "false") &&
+	       is_for_this_desktop(k);
+}
+
+/* Fills name, exec, path, try_exec and terminal of an entry that starts with the session; -1 otherwise. */
+static int parse_autostart_file(const char *text, const char *locale, struct desktop_app *app)
+{
+	const struct entry_keys *k = &read_entry_file(text, locale)->entry;
+	if (!is_autostarted(k))
+		return -1;
+	*app = (struct desktop_app){ .terminal = !strcmp(k->terminal, "true") };
+	snprintf(app->name, sizeof app->name, "%s", k->name);
+	snprintf(app->exec, sizeof app->exec, "%s", k->exec);
+	snprintf(app->path, sizeof app->path, "%s", k->path);
+	snprintf(app->try_exec, sizeof app->try_exec, "%.255s", k->try_exec);
 	return 0;
 }
 
@@ -545,6 +575,21 @@ static void find_data_dirs(const struct app_places *p, struct data_dirs *d)
 	add_data_dir(d, home, "/var/lib/flatpak-user/exports/share");
 }
 
+/* The XDG config folders, best first: XDG_CONFIG_HOME (~/.config), then XDG_CONFIG_DIRS (/etc/xdg), both from the
+ * container's /etc/environment when it sets them, as the data folders above. */
+static void find_config_dirs(const struct app_places *p, struct data_dirs *d)
+{
+	static char environment[8192];
+	char config_home[256], config_dirs[1024];
+	const char *home = p->home ? p->home : "";
+	*d = (struct data_dirs){ .limit = DATA_DIRS_MAX };
+	read_place(p, "/etc/environment", environment, sizeof environment);
+	find_environment(environment, "XDG_CONFIG_HOME", config_home, sizeof config_home);
+	find_environment(environment, "XDG_CONFIG_DIRS", config_dirs, sizeof config_dirs);
+	add_data_dir(d, home, *config_home ? config_home : "$HOME/.config");
+	add_dir_list(d, home, *config_dirs ? config_dirs : "/etc/xdg");
+}
+
 /* Where an entry comes from: what removes it (README, "Uninstalling"). */
 static const char *find_source(const struct app_places *p, const char *dir)
 {
@@ -671,9 +716,11 @@ static int has_id(const struct app_list *l, const char *id)
 	return 0;
 }
 
+/* Room for one more file of either kind: an app or a shadow (a folder of other desktops' entries, as /etc/xdg/autostart
+ * of a GNOME distro, can have more shadows than apps). */
 static int grow(struct app_list *l)
 {
-	if (l->count < l->cap)
+	if (l->count < l->cap && l->shadow_count < l->cap)
 		return 0;
 	int cap = l->cap ? l->cap * 2 : 64;
 	struct desktop_app *apps = cap <= APPS_MAX ? realloc(l->apps, (size_t)cap * sizeof *apps) : NULL;
@@ -696,8 +743,9 @@ static int is_desktop_file(const char *name, size_t cap)
 struct dir_scan {
 	const struct app_places *places;
 	const char *locale;
-	const char *dir; /* the data folder's applications/, inside the container */
+	const char *dir; /* the data folder's applications/ (or the config folder's autostart/), inside the container */
 	const char *source;
+	int (*parse)(const char *text, const char *locale, struct desktop_app *app); /* -1: the file only hides its id */
 };
 
 static void add_file(const struct dir_scan *s, struct app_list *l, const char *file_name)
@@ -709,7 +757,7 @@ static void add_file(const struct dir_scan *s, struct app_list *l, const char *f
 	if (has_id(l, id) || grow(l) || read_place(s->places, path, text, sizeof text))
 		return;
 	struct desktop_app *app = &l->apps[l->count];
-	int is_listed = !parse_desktop_file(text, s->locale, app);
+	int is_listed = !s->parse(text, s->locale, app);
 	if (!is_listed) {
 		snprintf(l->shadows[l->shadow_count++], sizeof *l->shadows, "%s", id);
 		return;
@@ -754,7 +802,7 @@ int list_apps_in(const struct app_places *p, const char *locale, int with_hidden
 	find_data_dirs(p, &d);
 	for (int i = 0; i < d.count; i++) {
 		snprintf(dir, sizeof dir, "%s/applications", d.dirs[i]);
-		struct dir_scan s = { p, locale, dir, find_source(p, d.dirs[i]) };
+		struct dir_scan s = { p, locale, dir, find_source(p, d.dirs[i]), parse_desktop_file };
 		add_dir_apps(&s, &l);
 	}
 	free(l.shadows);
@@ -764,6 +812,38 @@ int list_apps_in(const struct app_places *p, const char *locale, int with_hidden
 		if (!is_kept(p, &l.apps[i], with_hidden))
 			continue;
 		find_app_icon(p, &d, &l.apps[i]);
+		if (kept != i)
+			l.apps[kept] = l.apps[i];
+		split_exec(l.apps[kept].exec, &l.apps[kept].argv); /* argv points into the moved copy */
+		kept++;
+	}
+	*apps = l.apps ? l.apps : calloc(1, sizeof **apps);
+	return *apps ? kept : -1;
+}
+
+/* Run with the session: an argv, the program TryExec names, and no terminal (a session has none to open). */
+static int is_autostart_kept(const struct app_places *p, struct desktop_app *app)
+{
+	return !app->terminal && !split_exec(app->exec, &app->argv) && has_program(p, app->try_exec);
+}
+
+int list_autostart_in(const struct app_places *p, struct desktop_app **apps)
+{
+	struct app_list l = { 0 };
+	struct data_dirs d;
+	char dir[512];
+	find_config_dirs(p, &d);
+	for (int i = 0; i < d.count; i++) {
+		snprintf(dir, sizeof dir, "%s/autostart", d.dirs[i]);
+		struct dir_scan s = { p, NULL, dir, find_source(p, d.dirs[i]), parse_autostart_file };
+		add_dir_apps(&s, &l);
+	}
+	free(l.shadows);
+	qsort(l.apps, (size_t)l.count, sizeof *l.apps, compare_ids);
+	int kept = 0;
+	for (int i = 0; i < l.count; i++) {
+		if (!is_autostart_kept(p, &l.apps[i]))
+			continue;
 		if (kept != i)
 			l.apps[kept] = l.apps[i];
 		split_exec(l.apps[kept].exec, &l.apps[kept].argv); /* argv points into the moved copy */

@@ -195,11 +195,33 @@ Host trials (`--rootless`) map only container root, so they start no session.
   Android's storage, so it is read also while the container is stopped; Wine and hand-made entries live there),
   `XDG_DATA_DIRS` (`/usr/local/share:/usr/share`, or what the container's `/etc/environment` sets), then Flatpak's
   exports. The first file of an id wins, so a `Hidden=true` copy in the home hides a system entry. It honors
-  `TryExec`, `OnlyShowIn`/`NotShowIn` (no desktop name: entries only for GNOME, KDE and so on are left out) and
+  `TryExec`, `OnlyShowIn`/`NotShowIn` (the desktop's name is `CapivaOS`, as `XDG_CURRENT_DESKTOP` says: entries
+  only for GNOME, KDE and so on are left out) and
   lists, with `"version":2`, `StartupWMClass`, `MimeType`, `Keywords`, `Path`, the actions and the Exec template
   with its field codes (`containerd/src/desktop.c`, PROTOCOL.md "apps"); with `"all":true` also the `NoDisplay`
   entries, which open files. The compositor turns them into launcher entries, jump lists, "Open with" and
   "Uninstall" (PcWayland's README, "Launcher entries").
+- **Autostart.** Apps that start with the session (XDG Autostart; Flatpak apps and others ask for it through the
+  portal's Background, whose frontend, the distro's `xdg-desktop-portal`, writes `~/.config/autostart/<app>.desktop`)
+  run once per run of the container, when it starts (`start`, an `exec` or `provision` that starts it; new
+  settings find them started), after the session's pieces (`containerd/src/autostart.c`, `list_autostart_in` in
+  `desktop.c`). The daemon reads the `autostart/` folders of `XDG_CONFIG_HOME` (`~/.config`, in the home as the
+  menu reads it) and then of `XDG_CONFIG_DIRS` (`/etc/xdg`), both from the container's `/etc/environment` when it
+  sets them. The first file of a name wins, so the user's copy replaces a system entry, or turns it off with
+  `Hidden=true` or `X-GNOME-Autostart-enabled=false`. Left out: entries that are not `Type=Application` or have no
+  `Exec`, `OnlyShowIn`/`NotShowIn` for other desktops (`XDG_CURRENT_DESKTOP=CapivaOS`), a `TryExec` program that is
+  missing, `Terminal=true` (no terminal to open), and daemons whose job a piece of the session does or that would
+  lock the screen, by program name: `pulseaudio`, `start-pulseaudio-x11`, `pipewire`, `pipewire-pulse`,
+  `wireplumber`, `dbus-daemon`, `dbus-launch`, `dbus-broker`, `dbus-broker-launch`, `dunst`, `mako`,
+  `notification-daemon`, `snixembed`, `xembedsniproxy`, `Xwayland`, `xwayland-satellite`, `xscreensaver`,
+  `light-locker`, `xss-lock` and `xdg-desktop-portal*`. The rest run from one `sh -c` script as the container's
+  user, with the default `exec` environment: it makes `/run/user/1000/pc-autostart.started` with noclobber (the
+  tmpfs `/run` is new at every start, so only one script of a run goes on), waits up to 15 seconds for the session
+  bus and X11 (`/tmp/.X11-unix/X0`), then starts each entry in the background in its `Path` (else the home) with
+  `Exec` split by the Desktop Entry quoting rules and the field codes dropped. Their output, and a line for each
+  entry started or left out (`pc-autostart: <name>: ...`), goes to the session's log, `/var/tmp/pc-portal.log`,
+  which Diagnostics collects. To stop one, remove its file from `~/.config/autostart`, or copy a system entry
+  there with `Hidden=true`.
 - **No dbus-broker.** It takes its socket from systemd's user instance, which no container runs; started without
   it, it dies and leaves a socket nobody answers ("Connection refused"), worse for programs than no bus. Fedora,
   whose default bus it is, gets the bundle's `dbus-daemon`.
