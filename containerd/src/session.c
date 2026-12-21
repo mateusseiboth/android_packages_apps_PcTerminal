@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "audio.h"
+#include "autostart.h"
 #include "basepkgs.h"
 #include "cgroup.h"
 #include "ids.h"
@@ -29,6 +30,8 @@
 #define AUDIO_CONF_DIR "etc/pipewire/pipewire.conf.d"
 #define AUDIO_CONF AUDIO_CONF_DIR "/pc-android.conf"
 #define SCRIPT_MAX 8192
+/* The autostart script (autostart.h): one argument of sh -c, far below the kernel's 128 KiB for one. */
+#define AUTOSTART_SCRIPT_MAX 65536
 /* A run that waits gives up on its own after this long; the script goes on in the container. */
 #define BASE_WAIT_SECONDS 1800
 /* Where the X11 bundle is mounted in every container (mounts.c). */
@@ -488,6 +491,21 @@ int start_session(const struct session_target *t)
 				   start_piece(t, &PIECES[i]);
 	flock(t->root_fd, LOCK_UN);
 	return started;
+}
+
+/* ---- XDG autostart ------------------------------------------------------------------------- */
+
+void run_autostart(const struct session_target *t, const struct app_places *places)
+{
+	static char script[AUTOSTART_SCRIPT_MAX];
+	struct desktop_app *apps = NULL;
+	int count = list_autostart_in(places, &apps);
+	int length = count > 0 ? build_autostart_script(apps, count, CONTAINER_USER_ID, script, sizeof script) : -1;
+	free(apps);
+	if (length < 0)
+		return;
+	struct command c = { .argv = { "/bin/sh", "-c", script, NULL }, .count = 3, .t = t };
+	run_as(t, "autostart", 0, &c);
 }
 
 /* ---- sound and graphics packages ------------------------------------------------------------ */

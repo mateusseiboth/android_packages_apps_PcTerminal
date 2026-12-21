@@ -1,7 +1,8 @@
 /*
  * The apps of a container: Desktop Entry files in the XDG data folders of its user (the home's
  * ~/.local/share, the rootfs' usr/{local/,}share, Flatpak's exports), their command lines, actions and
- * icon files. Every file is read through inroot.h.
+ * icon files, and the entries of its XDG config folders that start with the session (autostart/). Every file
+ * is read through inroot.h.
  */
 #pragma once
 #include <limits.h>
@@ -71,6 +72,12 @@ int list_apps(int root_fd, const char *locale, struct desktop_app **apps);
 /* The same over every XDG data folder of places (README, "Launcher entries"); with_hidden keeps the
  * NoDisplay=true apps. An id found first hides the same id further on, whatever its file says. */
 int list_apps_in(const struct app_places *places, const char *locale, int with_hidden, struct desktop_app **apps);
+/* The XDG Autostart entries of places (README, "Autostart"): the autostart/ folders of XDG_CONFIG_HOME (~/.config),
+ * then XDG_CONFIG_DIRS (/etc/xdg). The first file of a name wins, so the user's copy replaces or (Hidden=true,
+ * X-GNOME-Autostart-enabled=false) turns off a system one. OnlyShowIn/NotShowIn, TryExec and Terminal=true (no
+ * terminal to open) leave entries out. name, exec, argv, path, try_exec, id, file and source are filled; a malloc'd
+ * array sorted by id; the count, -1 when out of memory. */
+int list_autostart_in(const struct app_places *places, struct desktop_app **apps);
 /* Opens an icon file by its path inside the container (.png, .svg, .xpm, at most 4 MiB). */
 int open_icon(int root_fd, const char *path, const char **format, int *size);
 int open_icon_in(const struct app_places *places, const char *path, const char **format, int *size);

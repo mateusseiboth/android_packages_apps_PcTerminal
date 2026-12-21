@@ -16,6 +16,7 @@
 
 #include "accounts.h"
 #include "audio.h"
+#include "autostart.h"
 #include "backup.h"
 #include "basepkgs.h"
 #include "cgroup.h"
@@ -49,8 +50,8 @@
 #define TERMINAL_MAX 1000
 #define BACKUP_ZSTD_LEVEL 3
 #define BASE_LOG_TAIL 16384 /* bytes of each container's base package log in base_logs */
-/* PcWayland's pc-portal and the screen casts it starts write here (x11/pc-portal): its end follows the base log. */
-#define PORTAL_LOG "var/tmp/pc-portal.log"
+/* The session's log (autostart.h): PcWayland's pc-portal, the screen casts it starts and the autostart entries
+ * write it; its end follows the base log. */
 #define PORTAL_LOG_TAIL 8192
 
 struct request {
@@ -819,6 +820,36 @@ static const char *read_exec(struct request *q, const struct container *c, struc
 	return error ? error : read_env(q, x);
 }
 
+/* The container's rootfs and its user's home (Android's storage, PROTOCOL.md "Container layout"). */
+struct opened_places {
+	struct app_places places;
+	char home[64];
+};
+
+static int open_places(struct request *q, const struct container *c, struct opened_places *o)
+{
+	char storage[PATH_MAX];
+	const char *media_root = q->s->env->media_root ? q->s->env->media_root : "";
+	snprintf(o->home, sizeof o->home, "/home/%s", c->user);
+	/* The apps of the home's own data folders: the person's storage, or the container's own home folder. */
+	if (c->own_home)
+		build_own_home_path(media_root, q->user, c->name, storage, sizeof storage);
+	else
+		snprintf(storage, sizeof storage, "%s/%u", media_root, q->user);
+	o->places.root_fd = open_rootfs(q, c);
+	o->places.home_fd = q->s->env->media_root ? open(storage, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+	o->places.home = o->home;
+	return o->places.root_fd < 0 ? -1 : 0;
+}
+
+static void close_places(struct opened_places *o)
+{
+	if (o->places.root_fd >= 0)
+		close(o->places.root_fd);
+	if (o->places.home_fd >= 0)
+		close(o->places.home_fd);
+}
+
 /* What the session helpers (session.h) need of a running container. root_fd is the caller's to close, when it is
  * not negative. False when the rootfs or the init cannot be had, or the environment does not fit. */
 static int build_session_target(struct request *q, const struct container *c, struct session_target *t)
@@ -836,9 +867,19 @@ static int build_session_target(struct request *q, const struct container *c, st
 	return root >= 0 && t->init_pid > 0 && !build_exec_env(&x.env, &in, NULL, NULL, 0);
 }
 
+/* The autostart entries of the container's user and distro (session.h), its home read as the menu reads it. */
+static void run_container_autostart(struct request *q, const struct container *c, const struct session_target *t)
+{
+	struct opened_places o = { { -1, -1, "" }, "" };
+	if (!open_places(q, c, &o))
+		run_autostart(t, &o.places);
+	close_places(&o);
+}
+
 /* The bus, sound and X11 of the container's user (session.h); what runs already is left alone. Host trials
  * map only container root, so the user's programs cannot run there. With applies_settings (a container that
- * just started, or new settings) Android's time zone and appearance are written too. */
+ * just started, or new settings) Android's time zone and appearance are written too, and the autostart entries
+ * run (once per run of the container: new settings find them started). */
 static void start_user_session(struct request *q, const struct container *c, int applies_settings)
 {
 	struct session_target t;
@@ -846,8 +887,10 @@ static void start_user_session(struct request *q, const struct container *c, int
 		return;
 	if (build_session_target(q, c, &t)) {
 		start_session(&t);
-		if (applies_settings)
+		if (applies_settings) {
 			apply_settings(&t);
+			run_container_autostart(q, c, &t);
+		}
 	}
 	if (t.root_fd >= 0)
 		close(t.root_fd);
@@ -936,12 +979,12 @@ static const char *read_container_logs(struct request *q, const struct container
 	static char base[BASE_LOG_TAIL], portal[PORTAL_LOG_TAIL];
 	int root = open_rootfs(q, c);
 	const char *base_log = read_log_tail(root, BASE_LOG, base, sizeof base);
-	const char *portal_log = read_log_tail(root, PORTAL_LOG, portal, sizeof portal);
+	const char *portal_log = read_log_tail(root, SESSION_LOG, portal, sizeof portal);
 	if (root >= 0)
 		close(root);
 	if (!base_log && !portal_log)
 		return NULL;
-	snprintf(out, cap, "%s%s%s", base_log ? base_log : "", portal_log ? "\n--- /" PORTAL_LOG " ---\n" : "",
+	snprintf(out, cap, "%s%s%s", base_log ? base_log : "", portal_log ? "\n--- /" SESSION_LOG " ---\n" : "",
 		 portal_log ? portal_log : "");
 	return out;
 }
@@ -1170,36 +1213,6 @@ static void write_app(struct jw *w, const struct desktop_app *a, long long versi
 	if (version >= 2)
 		write_app_details(w, a);
 	jw_end_object(w);
-}
-
-/* The container's rootfs and its user's home (Android's storage, PROTOCOL.md "Container layout"). */
-struct opened_places {
-	struct app_places places;
-	char home[64];
-};
-
-static int open_places(struct request *q, const struct container *c, struct opened_places *o)
-{
-	char storage[PATH_MAX];
-	const char *media_root = q->s->env->media_root ? q->s->env->media_root : "";
-	snprintf(o->home, sizeof o->home, "/home/%s", c->user);
-	/* The apps of the home's own data folders: the person's storage, or the container's own home folder. */
-	if (c->own_home)
-		build_own_home_path(media_root, q->user, c->name, storage, sizeof storage);
-	else
-		snprintf(storage, sizeof storage, "%s/%u", media_root, q->user);
-	o->places.root_fd = open_rootfs(q, c);
-	o->places.home_fd = q->s->env->media_root ? open(storage, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
-	o->places.home = o->home;
-	return o->places.root_fd < 0 ? -1 : 0;
-}
-
-static void close_places(struct opened_places *o)
-{
-	if (o->places.root_fd >= 0)
-		close(o->places.root_fd);
-	if (o->places.home_fd >= 0)
-		close(o->places.home_fd);
 }
 
 static const char *handle_apps(struct request *q)
