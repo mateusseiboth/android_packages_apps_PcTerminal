@@ -380,6 +380,12 @@ owned by MediaProvider and `media_rw` on disk, as if an Android app had written 
 (the home itself, Download, Android) belong to the user `media_rw`, and the kernel refuses any write to a file
 whose owner an id-mapped mount does not map, so the same namespace also maps uid `media_rw` to itself: a host id
 no process of the container has, shown there as `nobody`, and the container user writes through the group (#79).
+The clone is recursive, so a network share Files has mounted in the storage (`~/mnt/<name>`: CIFS, NFS or FUSE)
+comes with it. Those file systems take no id map, and the kernel refuses a recursive map of a tree that holds one,
+so the daemon then maps the storage alone and the share stays as Files mounted it (owned by `media_rw`, whose
+group the container user has). Before that fallback, a share connected when the container started left the
+container without its home: `/home/<user>` was an empty folder of the rootfs and "Open with" a Linux app said
+the file was not found.
 When the kernel or the file system refuses, the folder is bound as is (see Limits).
 
 The home is Android's storage itself, so there is one set of folders, not a copy. Android names them
