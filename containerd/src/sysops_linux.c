@@ -159,6 +159,20 @@ int make_idmap_userns(unsigned uid_inside, unsigned gid_inside, unsigned outside
 	return make_idmap_userns_keeping(uid_inside, gid_inside, outside, NO_KEPT_UID);
 }
 
+/* Where the id map goes: the whole tree, else the storage alone. A network share mounted in the storage
+ * (~/mnt/<name> of Files: CIFS, NFS or FUSE) cannot be id-mapped, and the kernel then refuses the recursive map
+ * whole; the share keeps its own owner, media_rw, whose group the container's user has. */
+static const unsigned IDMAP_SCOPES[] = { AT_RECURSIVE, 0 };
+
+static int set_storage_idmap(int tree, int userns)
+{
+	struct mount_attr attr = { .attr_set = MOUNT_ATTR_IDMAP, .userns_fd = (unsigned)userns };
+	for (size_t i = 0; i < sizeof IDMAP_SCOPES / sizeof *IDMAP_SCOPES; i++)
+		if (!syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH | IDMAP_SCOPES[i], &attr, sizeof attr))
+			return 0;
+	return -1;
+}
+
 /* A detached copy of the storage folder of a MOUNT_STORAGE step, where MediaProvider's files (and media_rw's
  * group) belong to the container's user. -1 when the kernel or the file system cannot: the init then binds it
  * as is. */
@@ -173,8 +187,7 @@ static int make_storage_mount(const struct sys_env *env, const struct start_spec
 	int userns = tree >= 0 ? make_idmap_userns_keeping(spec->storage_uid, AID_MEDIA_RW, spec->id_base + CONTAINER_USER_ID,
 							     AID_MEDIA_RW)
 			       : -1;
-	struct mount_attr attr = { .attr_set = MOUNT_ATTR_IDMAP, .userns_fd = (unsigned)userns };
-	int failed = userns < 0 || syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH | AT_RECURSIVE, &attr, sizeof attr);
+	int failed = userns < 0 || set_storage_idmap(tree, userns);
 	if (userns >= 0)
 		close(userns);
 	if (failed && tree >= 0) {
