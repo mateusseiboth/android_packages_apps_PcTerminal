@@ -398,6 +398,10 @@ It is written as the container's user (`setfsuid`), since container root is not 
 `user-dirs.dirs` that already exists, from the distro's `xdg-user-dirs-update` or the person, is kept: delete
 it (or edit it) in a container made before this to get the mapping. Files made from the container are not
 indexed by Android's MediaStore, so a gallery or music app may take a rescan to list them.
+The container writes past MediaProvider's FUSE daemon, which serves the storage to Android apps; the daemon keeps
+lookups and attributes for one second and has no writeback cache (device tree,
+`patches/packages/providers/MediaProvider`), so Files and other apps see a file a Linux app edited within a
+second (#486).
 
 `/data/misc/pc-wayland/<userId>` belongs to the user's system uid (`userId * 100000 + 1000`, the uid the
 compositor connects as), mode 0711: the daemon makes it, and puts owner and mode right, as soon as that uid
