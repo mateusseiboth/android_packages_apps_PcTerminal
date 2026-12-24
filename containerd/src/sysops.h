@@ -62,6 +62,9 @@ struct exec_spec {
 	int use_pty, rows, cols;
 	unsigned id_base;       /* host id of container id 0 */
 	int is_rootless;
+	/* Without a pty: stdout and stderr appended to this file of the container (opened as the command's user),
+	 * else /dev/null. NULL: /dev/null. */
+	const char *log_path;
 };
 
 struct sys_ops {

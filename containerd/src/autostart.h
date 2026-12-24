@@ -10,7 +10,8 @@
 #include "desktop.h"
 
 /* The session's log in the container (inside its rootfs): PcWayland's pc-portal writes it and cuts it at 64 KiB
- * when it starts; Diagnostics collects it (base_logs). */
+ * when it starts, the autostart entries and the apps started with exec's "log" append to it (an app's start cuts it
+ * past 64 KiB too); Diagnostics collects it (base_logs). */
 #define SESSION_LOG "var/tmp/pc-portal.log"
 
 /* True when program (an Exec's argv[0], a path or a name) is a daemon of another desktop whose job a piece of the

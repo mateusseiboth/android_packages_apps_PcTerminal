@@ -50,9 +50,9 @@
 #define TERMINAL_MAX 1000
 #define BACKUP_ZSTD_LEVEL 3
 #define BASE_LOG_TAIL 16384 /* bytes of each container's base package log in base_logs */
-/* The session's log (autostart.h): PcWayland's pc-portal, the screen casts it starts and the autostart entries
- * write it; its end follows the base log. */
-#define PORTAL_LOG_TAIL 8192
+/* The session's log (autostart.h): PcWayland's pc-portal, the screen casts it starts, the autostart entries and the
+ * apps started with exec's "log" write it; its end follows the base log. */
+#define PORTAL_LOG_TAIL 16384
 
 struct request {
 	struct server *s;
@@ -692,6 +692,7 @@ struct exec_request {
 	const char *account;
 	unsigned uid;
 	int use_pty, rows, cols;
+	int log; /* the output goes to the session's log (PROTOCOL.md, exec) */
 	struct pc_settings settings;
 	char lang[48];
 	struct exec_env env;
@@ -811,6 +812,7 @@ static const char *read_exec(struct request *q, const struct container *c, struc
 	if (error)
 		return error;
 	x->use_pty = json_bool(q->j, "pty", 0);
+	x->log = json_bool(q->j, "log", 0);
 	if (read_terminal_size(q, &x->rows, &x->cols))
 		return fail(q, "bad_request", "rows and cols go from 1 to 1000");
 	read_shell(q, c, x);
@@ -1030,7 +1032,8 @@ static const char *handle_exec(struct request *q)
 	start_user_session(q, &c, is_new);
 	build_cgroup_path(q, c.name, cgroup_dir, sizeof cgroup_dir);
 	struct exec_spec spec = { find_running_init(q, c.name), cgroup_dir, x.argv, x.env.vars, x.cwd, x.uid, x.uid,
-				  x.use_pty, x.rows, x.cols, c.id_base, q->s->env->is_rootless };
+				  x.use_pty, x.rows, x.cols, c.id_base, q->s->env->is_rootless,
+				  x.log && !x.use_pty ? "/" SESSION_LOG : NULL };
 	if (spec.init_pid < 0)
 		return "start_failed";
 	if (q->s->ops->exec_in(q->s->env, &spec, &pty, &pid, q->message, sizeof q->message))

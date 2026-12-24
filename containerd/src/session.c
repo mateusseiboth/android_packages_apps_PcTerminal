@@ -449,7 +449,7 @@ static int run_as(const struct session_target *t, const char *name, int is_root,
 	int pty = -1, pid = 0;
 	unsigned id = is_root ? 0 : CONTAINER_USER_ID;
 	struct exec_spec spec = { t->init_pid, t->cgroup_dir, c->argv, t->envp, is_root ? "/" : t->home, id, id,
-				  0, 0, 0, t->id_base, t->env->is_rootless };
+				  0, 0, 0, t->id_base, t->env->is_rootless, NULL };
 	if (t->ops->exec_in(t->env, &spec, &pty, &pid, error, sizeof error)) {
 		fprintf(stderr, "pc-containerd: session %s: %s\n", name, error);
 		return 0;
@@ -551,7 +551,7 @@ int install_base_packages(const struct session_target *t)
 	if (build_base_script(profile, 1, script, sizeof script))
 		return -1;
 	char *argv[] = { "/bin/sh", "-c", script, NULL };
-	struct exec_spec spec = { t->init_pid, t->cgroup_dir, argv, t->envp, "/", 0, 0, 1, 24, 80, t->id_base, t->env->is_rootless };
+	struct exec_spec spec = { t->init_pid, t->cgroup_dir, argv, t->envp, "/", 0, 0, 1, 24, 80, t->id_base, t->env->is_rootless, NULL };
 	if (t->ops->exec_in(t->env, &spec, &pty, &pid, error, sizeof error)) {
 		fprintf(stderr, "pc-containerd: base packages: %s\n", error);
 		return -1;

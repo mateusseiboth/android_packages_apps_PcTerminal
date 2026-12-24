@@ -605,6 +605,30 @@ static void set_groups(const struct exec_spec *spec)
 		errno = 0; /* denied in host trials */
 }
 
+/* An app's output (exec with "log", PROTOCOL.md): appended to its log, cut when it has grown past EXEC_LOG_MAX.
+ * Opened as the user, so a link or a file of another user there is never written; any failure leaves /dev/null. */
+#define EXEC_LOG_MAX (64 * 1024)
+static void open_output_log(const struct exec_spec *spec)
+{
+	if (spec->use_pty || !spec->log_path)
+		return;
+	int fd = open(spec->log_path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+	struct stat st;
+	if (fd < 0)
+		return;
+	if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == spec->uid) {
+		if (st.st_size > EXEC_LOG_MAX && ftruncate(fd, 0))
+			errno = 0;
+		dprintf(fd, "pc-containerd: exec");
+		for (int i = 0; spec->argv[i]; i++)
+			dprintf(fd, " %s", spec->argv[i]);
+		dprintf(fd, "\n");
+		dup2(fd, STDOUT_FILENO);
+		dup2(fd, STDERR_FILENO);
+	}
+	close(fd);
+}
+
 /* The command's process, already inside every namespace: terminal, ids, folder, then exec. */
 static void run_command(const struct exec_spec *spec, int slave, int status)
 {
@@ -627,6 +651,7 @@ static void run_command(const struct exec_spec *spec, int slave, int status)
 	set_groups(spec);
 	if (setresgid(spec->gid, spec->gid, spec->gid) || setresuid(spec->uid, spec->uid, spec->uid))
 		fail_exit(status, "setuid", 127);
+	open_output_log(spec);
 	if (chdir(spec->cwd) && chdir("/"))
 		errno = 0;
 	exec_command(spec->argv, spec->envp);

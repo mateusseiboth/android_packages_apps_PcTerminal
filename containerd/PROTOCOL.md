@@ -126,8 +126,9 @@ else (the script could not run, or failed without saying why).
 
 The end of every container's sound and graphics log (`/var/log/pc-base-packages.log`, see `provision`), for bug
 reports (PcDiagnostics puts them in its log zip): at most its last 16 KiB, from the first whole line. After it, under a
-`--- /var/tmp/pc-portal.log ---` line, the last 8 KiB of the session's portal log (PcWayland's pc-portal and the
-screen casts it starts write there; the session's pieces otherwise have their output on `/dev/null`). Only the
+`--- /var/tmp/pc-portal.log ---` line, the last 16 KiB of the session's log (PcWayland's pc-portal and the
+screen casts it starts, the autostart entries and the apps started with `exec`'s `log` write there; the session's
+pieces otherwise have their output on `/dev/null`). Only the
 caller's Android user's containers, running or not; a container with neither file (or where they are not regular
 files) is left out. A daemon older than this answers `bad_request`.
 
@@ -184,6 +185,12 @@ that are not running (see `start`) before the command.
   container, the command gets it as its controlling terminal on stdin/stdout/stderr, and the **master fd
   is attached to the reply**. `rows`/`cols` (optional, default 24x80) set its size. When `false`, stdin,
   stdout and stderr are `/dev/null` and nothing is attached.
+- `log` (optional, default `false`, only without `pty`): stdout and stderr are appended to the session's log,
+  `/var/tmp/pc-portal.log` in the container (see `base_logs`), after a `pc-containerd: exec <argv>` line. The
+  command opens it as its own user before it runs, without following a link, and cuts it first when it is past
+  64 KiB; a file it cannot open, or that is not the user's own regular file, leaves `/dev/null`. The compositor
+  starts the apps of its menu this way, so a bug report shows why an app opened no window. A daemon older than
+  this ignores it.
 
 Default environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin` (the X11 bundle last), `HOME`, `USER`,
 `LOGNAME`, `SHELL`, `LANG` (`<locale>.UTF-8` of the stored settings when the container has that locale, else

@@ -68,7 +68,7 @@ static int run_sleep(int init, int other_than)
 	static char *argv[] = { "/usr/bin/sleep", "1000", NULL }, *envp[] = { "PATH=/usr/bin:/bin", NULL };
 	char error[256];
 	int pty = -1, pid = -1;
-	struct exec_spec spec = { init, cgroup_dir, argv, envp, "/", 1000, 1000, 0, 0, 0, ID_BASE, 0 };
+	struct exec_spec spec = { init, cgroup_dir, argv, envp, "/", 1000, 1000, 0, 0, 0, ID_BASE, 0, NULL };
 	CHECK(!linux_sys_ops()->exec_in(&env, &spec, &pty, &pid, error, sizeof error));
 	CHECK(pid > 1); /* its pid inside the container */
 	return find_host_pid("/usr/bin/sleep", other_than);
