@@ -131,8 +131,8 @@ static int has_flatpak_repo(const struct session_target *t)
 	return fd >= 0;
 }
 
-/* The user's own Flatpak installation (FLATPAK_USER_DIR, runtime.c) starts with no remote, and a system one is
- * out of reach (no polkit, no flatpak-system-helper: only root writes it). Without a remote of the user's,
+/* The user's own Flatpak installation (FLATPAK_USER_DIR, runtime.c) starts with no remote, and the system one needs
+ * flatpak-system-helper and polkit (container_files.c writes the polkit rule). Without a remote of the user's,
  * `flatpak install flathub <app>` has nowhere to install but the system, which asks for root. With Flathub in
  * the user's installation, flatpak finds the remote there and installs and runs apps with no sudo. As the user,
  * once: it needs the network, so a start offline tries again at the next one. */

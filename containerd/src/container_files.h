@@ -1,6 +1,6 @@
 /*
  * Files the container's init writes inside the container at every start, after pivot_root (root is "")
- * or below a folder in the host tests: the person's account and sudo rule, /etc/hosts, /etc/hostname,
+ * or below a folder in the host tests: the person's account, sudo rule and polkit rule for Flatpak, /etc/hosts, /etc/hostname,
  * /etc/resolv.conf, /run/user/<uid>, and /tmp/.X11-unix without the last run's display :0. The home gets
  * ~/.config/user-dirs.dirs (write_user_dirs) and the window buttons of GTK apps (write_button_layout) once the
  * home is there.

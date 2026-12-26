@@ -184,14 +184,19 @@ Host trials (`--rootless`) map only container root, so they start no session.
   The dmabufs and the socket come from PcWayland (`system_app`): see SELinux in `pc_containerd.te`.
 - **Flatpak.** It installs nothing without a system bus, so every container gets one (the bundle's dbus-daemon
   under the name `pc-system-bus`, so the daemon tells it from the session's; services own names as their
-  `system.d` files allow, and nothing is activated). A person's `flatpak install` goes to their own
+  `system.d` files allow; the distro's `system-services` start on demand, as `flatpak-system-helper` and
+  `polkitd` do). A person's `flatpak install` goes to their own
   installation, which `FLATPAK_USER_DIR` (default `exec` environment) puts at `/var/lib/flatpak-user`, in the
   container, owned by its user, rather than among their files in their home. The daemon adds Flathub to it
   (`flatpak remote-add --user`, once, as the user, when the network is there), so `flatpak install flathub <app>`
   and `flatpak run <app>` work with no sudo, as on a desktop distro: flatpak finds the remote only in the user's
-  installation and installs there. Without a polkit agent and `flatpak-system-helper`, a system install
-  (`flatpak remote-add` or `install --system`) needs root: `sudo flatpak ...` (the user has sudo without a
-  password). Apps run through bubblewrap in a user namespace of the container's own, so no setuid is needed.
+  installation and installs there. The system installation goes through `flatpak-system-helper`, which asks
+  polkit. No container has a login session, so polkit never sees the person as an active user and refused every
+  system action, a store's refresh included (Bazaar showed a cached Flathub, #626). The daemon writes, at every
+  start and only where polkit is installed (Flatpak pulls it in), a rule that allows the container's user every
+  Flatpak action but the parental controls override: `/etc/polkit-1/rules.d/49-pc-containerd.rules`, and
+  `/etc/polkit-1/localauthority/50-local.d/49-pc-containerd.pkla` for polkit 0.105. The user has sudo without a
+  password already, so this grants nothing new. Apps run through bubblewrap in a user namespace of the container's own, so no setuid is needed.
   The menu lists the apps of both installations (`var/lib/flatpak/exports` and
   `var/lib/flatpak-user/exports`) with their icons, following Flatpak's links inside the rootfs.
 - **Launcher entries.** `apps` reads the desktop files of the user's XDG data folders: `~/.local/share` (the home is
