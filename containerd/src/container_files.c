@@ -91,6 +91,54 @@ static void write_sudo_rule(const struct container_files *f)
 	write_text(f, "etc/sudoers.d/pc-containerd", rule, 0440);
 }
 
+static int is_dir(const struct container_files *f, const char *rel)
+{
+	char path[PATH_MAX];
+	struct stat st;
+	build_path(f, rel, path, sizeof path);
+	return !stat(path, &st) && S_ISDIR(st.st_mode);
+}
+
+/* No container has a login session (no logind), so polkit never takes the person for an active local user:
+ * every action of Flatpak's system installation falls to auth_admin, which has no agent to ask, and
+ * flatpak-system-helper answered "not allowed for user" to an appstream refresh, a remote update or an
+ * install (#626: Bazaar showed a cached Flathub for good). The person already has sudo without a password
+ * (write_sudo_rule), so their Flatpak actions are allowed as they are for an active desktop user; the parental
+ * controls override keeps its own rule. polkit 0.106 and later read rules.d, older ones (0.105) the .pkla files. */
+static const char POLKIT_RULE[] =
+	"// pc-containerd writes this file at every start.\n"
+	"polkit.addRule(function(action, subject) {\n"
+	"    if (action.id.indexOf(\"org.freedesktop.Flatpak.\") === 0 &&\n"
+	"        action.id !== \"org.freedesktop.Flatpak.override-parental-controls\" &&\n"
+	"        subject.user === \"%s\")\n"
+	"        return polkit.Result.YES;\n"
+	"    return polkit.Result.NOT_HANDLED;\n"
+	"});\n";
+
+static const char POLKIT_PKLA[] =
+	"[pc-containerd Flatpak]\n"
+	"Identity=unix-user:%s\n"
+	"Action=org.freedesktop.Flatpak.app-*;org.freedesktop.Flatpak.runtime-*;org.freedesktop.Flatpak.update-remote;"
+	"org.freedesktop.Flatpak.modify-repo;org.freedesktop.Flatpak.install-bundle;org.freedesktop.Flatpak.configure*;"
+	"org.freedesktop.Flatpak.appstream-update;org.freedesktop.Flatpak.metadata-update\n"
+	"ResultAny=yes\n"
+	"ResultInactive=yes\n"
+	"ResultActive=yes\n";
+
+/* Only where polkit is installed: Flatpak pulls it in, and a later install gets the rule at the next start. */
+static void write_polkit_rule(const struct container_files *f)
+{
+	char text[1024];
+	if (is_dir(f, "etc/polkit-1/rules.d")) {
+		snprintf(text, sizeof text, POLKIT_RULE, f->user);
+		write_text(f, "etc/polkit-1/rules.d/49-pc-containerd.rules", text, 0644);
+	}
+	if (is_dir(f, "etc/polkit-1/localauthority/50-local.d")) {
+		snprintf(text, sizeof text, POLKIT_PKLA, f->user);
+		write_text(f, "etc/polkit-1/localauthority/50-local.d/49-pc-containerd.pkla", text, 0644);
+	}
+}
+
 /* /run/user is crossable by everyone; each /run/user/<uid> is its user's alone. */
 static void make_runtime_dir(const struct container_files *f, unsigned uid)
 {
@@ -168,6 +216,7 @@ int write_container_files(const struct container_files *f)
 	char text[512];
 	int failed = write_account(f);
 	write_sudo_rule(f);
+	write_polkit_rule(f);
 	build_hosts(f->name, text, sizeof text);
 	write_text(f, "etc/hosts", text, 0644);
 	snprintf(text, sizeof text, "%s\n", f->name);
