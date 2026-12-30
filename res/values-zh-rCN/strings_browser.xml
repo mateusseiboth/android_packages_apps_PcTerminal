@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Linux browser (README, "Linux browser"). -->
+<resources>
+    <string name="linux_browser_label">Linux 浏览器</string>
+    <string name="linux_browser_title">在 Linux 浏览器中打开网页链接</string>
+    <string name="linux_browser_hint">Android 应用中的链接将在容器内的浏览器中打开。请将 Linux 浏览器设为默认浏览器。</string>
+    <string name="linux_browser_container">容器</string>
+    <string name="linux_browser_app">浏览器</string>
+    <string name="linux_browser_system_default">系统默认 (xdg-open)</string>
+    <string name="linux_browser_default_apps">选择默认浏览器</string>
+    <string name="linux_browser_no_containers">请先安装一个发行版，以便在 Linux 中打开链接。</string>
+    <string name="linux_browser_starting">正在启动 %1$s 以打开链接。</string>
+    <string name="linux_browser_failed">无法在 Linux 中打开链接，将在 Android 中打开。</string>
+    <string name="linux_browser_no_android_browser">没有 Android 应用可以打开此链接。</string>
+</resources>

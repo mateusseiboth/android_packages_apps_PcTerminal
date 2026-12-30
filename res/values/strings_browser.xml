@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Linux browser (README, "Linux browser"). -->
+<resources>
+    <string name="linux_browser_label">Linux browser</string>
+    <string name="linux_browser_title">Open web links in a Linux browser</string>
+    <string name="linux_browser_hint">Links from Android apps open in a browser in a container. Choose Linux browser as the default browser.</string>
+    <string name="linux_browser_container">Container</string>
+    <string name="linux_browser_app">Browser</string>
+    <string name="linux_browser_system_default">System default (xdg-open)</string>
+    <string name="linux_browser_default_apps">Choose default browser</string>
+    <string name="linux_browser_no_containers">Install a distribution to open links in Linux.</string>
+    <string name="linux_browser_starting">Starting %1$s to open the link.</string>
+    <string name="linux_browser_failed">The link could not open in Linux. Opening it in Android.</string>
+    <string name="linux_browser_no_android_browser">No Android app can open this link.</string>
+</resources>

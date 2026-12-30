@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Linux browser (README, "Linux browser"). -->
+<resources>
+    <string name="linux_browser_label">Браузер Linux</string>
+    <string name="linux_browser_title">Открывать веб-ссылки в браузере Linux</string>
+    <string name="linux_browser_hint">Ссылки из приложений Android открываются в браузере контейнера. Выберите «Браузер Linux» браузером по умолчанию.</string>
+    <string name="linux_browser_container">Контейнер</string>
+    <string name="linux_browser_app">Браузер</string>
+    <string name="linux_browser_system_default">Системный по умолчанию (xdg-open)</string>
+    <string name="linux_browser_default_apps">Выбрать браузер по умолчанию</string>
+    <string name="linux_browser_no_containers">Установите дистрибутив, чтобы открывать ссылки в Linux.</string>
+    <string name="linux_browser_starting">Запуск %1$s, чтобы открыть ссылку.</string>
+    <string name="linux_browser_failed">Не удалось открыть ссылку в Linux. Она откроется в Android.</string>
+    <string name="linux_browser_no_android_browser">Нет приложения Android, которое откроет эту ссылку.</string>
+</resources>
