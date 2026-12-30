@@ -1,6 +1,7 @@
 package org.lineageos.pcterminal.store
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ import org.lineageos.pcterminal.core.flatpak.Installation
 import org.lineageos.pcterminal.core.flatpak.PackageManager
 import org.lineageos.pcterminal.core.flatpak.StoreApp
 import org.lineageos.pcterminal.core.flatpak.StoreDetails
+import org.lineageos.pcterminal.core.flatpak.StoreErrors
 import org.lineageos.pcterminal.core.flatpak.StoreSize
 import org.lineageos.pcterminal.core.valueOrNull
 import org.lineageos.pcterminal.findDnsServers
@@ -125,8 +127,8 @@ enum class TaskKind(val doneText: Int, val failedText: Int) {
 /** [key] is the app's [AppRef.key], null for tasks of the whole container (setup, update all). */
 data class StoreTask(val kind: TaskKind, val key: String?, val name: String, val progress: Float? = null, val canCancel: Boolean = false)
 
-/** A one-time message: a string with the app's name in it. */
-data class StoreMessage(val text: Int, val name: String)
+/** A one-time message: a string with the app's name in it, and for a failed task the end of what it printed. */
+data class StoreMessage(val text: Int, val name: String, val details: String? = null)
 
 data class StoreUi(
     val tab: StoreTab = StoreTab.DISCOVER,
@@ -521,8 +523,34 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             val isOk = (result as? DaemonResult.Ok)?.value?.isOk == true
             val isDone = after(isOk)
             val text = task.kind.doneText.takeIf { isDone } ?: R.string.store_task_cancelled.takeIf { isCancelled } ?: task.kind.failedText
-            state.update { it.copy(task = null, message = StoreMessage(text, task.name).takeUnless { isQuiet && isDone }) }
+            val details = describeFailure(result)
+            state.update { it.copy(task = null, message = StoreMessage(text, task.name, details).takeUnless { isQuiet && isDone }) }
+            details?.let { reportFailure(container, task, result, it) }
         }
+    }
+
+    /** The end of what the script printed when it failed (or why it never ran); null when it worked or was stopped. */
+    private fun describeFailure(result: DaemonResult<TaskOutput>): String? {
+        if (isCancelled) return null
+        val output = (result as? DaemonResult.Ok)?.value ?: return describeStatus(result)
+        if (output.isOk) return null
+        return StoreErrors.cleanTail(output.output).ifEmpty { describeStatus(result) }
+    }
+
+    private fun describeStatus(result: DaemonResult<TaskOutput>): String =
+        (result as? DaemonResult.Ok)?.value?.status?.let { "exit status $it" }
+            ?: (result as? DaemonResult.Failed)?.let { "pc-containerd: ${it.error.code}" }
+            ?: "stopped before its end"
+
+    /**
+     * Into the log and the container's [StoreErrors.LOG], which Diagnostics collects, so a report carries the real
+     * error (#735). logd cuts long entries, so the text goes in pieces.
+     */
+    private fun reportFailure(container: String, task: StoreTask, result: DaemonResult<TaskOutput>, details: String) {
+        val title = "${task.kind.name.lowercase()} ${task.name} failed (${describeStatus(result)})"
+        Log.w(TAG, "$title in $container")
+        details.chunked(LOG_CHUNK).forEach { Log.w(TAG, it) }
+        runner.run(container, StoreErrors.save(title, details))
     }
 
     fun refreshInstalled(checkUpdates: Boolean = false) {
@@ -669,6 +697,9 @@ class StoreViewModel(application: Application) : AndroidViewModel(application) {
             AppSource.FLATHUB to { vm, kind -> vm.refreshInstalled(checkUpdates = kind != TaskKind.INSTALL) },
             AppSource.DISTRO to { vm, _ -> vm.refreshDistroInstalled() },
         )
+
+        const val TAG = "PcStore"
+        const val LOG_CHUNK = 3000
 
         /** Each shelf's first apps are looked up in the distro: about what a shelf shows, and a few more. */
         const val LOOKUP_PER_SHELF = 12

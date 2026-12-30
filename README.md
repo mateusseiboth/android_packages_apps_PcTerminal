@@ -359,7 +359,8 @@ How it runs:
   `provision_refused`, and the app says what to do for each; any other failure is `provision_failed`.
 - **The log reaches Diagnostics**: `base_logs` (PROTOCOL.md) gives the last 16 KiB of every container's log, and
   PcDiagnostics puts them in its log zip as `containers/<name>.txt`. The end of the session's portal log
-  (`/var/tmp/pc-portal.log`: pc-portal and its screen casts) follows it there.
+  (`/var/tmp/pc-portal.log`: pc-portal and its screen casts) follows it there, then the camera bridge's log and the
+  app store's failed tasks (`/var/tmp/pc-store.log`, see "App store").
 - **Without a network, or when it fails**, the container is still created and works. The shell opens as usual, a note says so, and the
   container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
   script in the background, once at each start of the container, until it works (it removes the file and writes
@@ -1025,6 +1026,11 @@ notifications are off until the person turns them on.
   the task's pty (`TaskControl.interrupt`): always for Flatpak installs and updates, and for the distro's installs
   only until the tool starts changing the system (`pmstatus`, "Running transaction", ":: Processing package
   changes"). Removals, opening and the system upgrade have no Stop.
+- **When a task fails** (#735) the message gets **Details**: the last 4 KB of what the script printed
+  (`StoreErrors.cleanTail`: colors removed, a progress line only in its last state), in a dialog to select or copy.
+  The same text goes to logcat (`PcStore`, warnings) and, through a root script, into the container's
+  `/var/tmp/pc-store.log` (the end of earlier failures kept, about 16 KB in all), which `base_logs` hands to Diagnostics,
+  so a report's `containers/<name>.txt` carries the real error. A stopped task has no details.
 - **The distro's updates** are the daemon's (above, "Updates"): Installed shows the last check's package count
   (`updates`), and asks for a new check when there was none or it is older than a day, and with Check again. Update
   on the packages row, and Update all while packages wait, run `upgrade` (packages and both Flatpak installations),

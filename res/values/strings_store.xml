@@ -99,6 +99,8 @@
     <string name="store_percent">%1$d%%</string>
     <string name="store_stop">Stop</string>
     <string name="store_task_cancelled">Stopped. %1$s was not changed.</string>
+    <string name="store_details">Details</string>
+    <string name="store_details_title">What went wrong</string>
     <string name="store_system_packages">%1$s system packages</string>
     <string name="store_system_update_running">Updating the packages of %1$s…</string>
     <string name="store_system_update_done">The packages of %1$s are up to date.</string>

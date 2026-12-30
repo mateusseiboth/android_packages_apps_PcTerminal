@@ -99,6 +99,8 @@
     <string name="store_percent">%1$d%%</string>
     <string name="store_stop">Остановить</string>
     <string name="store_task_cancelled">Остановлено. %1$s не изменено.</string>
+    <string name="store_details">Подробности</string>
+    <string name="store_details_title">Что пошло не так</string>
     <string name="store_system_packages">Системные пакеты %1$s</string>
     <string name="store_system_update_running">Обновление пакетов %1$s…</string>
     <string name="store_system_update_done">Пакеты %1$s обновлены.</string>
