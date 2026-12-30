@@ -46,7 +46,7 @@ class ContainerClientTest {
         val progress = mutableListOf<Pair<Long, Long>>()
         val result = ContainerClient(transport).create("box", "alpine", "3.24", "user", "PIPE") { bytes, files -> progress += bytes to files }
         assertEquals("PIPE", transport.sent.single().second)
-        assertEquals("""{"id":1,"cmd":"create","name":"box","distro":"alpine","release":"3.24","user":"user"}""" + "\n", transport.sent.single().first)
+        assertEquals("""{"id":1,"cmd":"create","name":"box","distro":"alpine","release":"3.24","user":"user","own_home":false}""" + "\n", transport.sent.single().first)
         assertEquals(listOf(100L to 2L), progress)
         assertEquals("box", (result as DaemonResult.Ok).value.name)
     }
