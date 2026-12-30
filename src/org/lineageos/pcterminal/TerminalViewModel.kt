@@ -129,14 +129,17 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         state.update { it.copy(containers = containers) }
         // Always the containers page, also with one container or none: the Android shell is there; or the page a
         // notification asked for.
-        show(requestedPage ?: Page.PICKER)
+        openPage(requestedPage ?: Page.PICKER)
     }
 
     /** [page] now, or once the containers are loaded (a notification may open the app). */
     fun showWhenLoaded(page: Page) {
         requestedPage = page
-        if (state.value.page != Page.LOADING) show(page)
+        if (state.value.page != Page.LOADING) openPage(page)
     }
+
+    // The Install page also loads the catalog.
+    private fun openPage(page: Page) = PAGE_OPENERS[page]?.invoke(this) ?: show(page)
 
     // ---- pages ---------------------------------------------------------------------------
 
@@ -591,6 +594,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     }
 
     private companion object {
+        val PAGE_OPENERS: Map<Page, (TerminalViewModel) -> Unit> = mapOf(Page.INSTALL to TerminalViewModel::showInstall)
         const val DEFAULT_ROWS = 24
         const val DEFAULT_COLS = 80
         const val USAGE_EVERY_MS = 2_000L

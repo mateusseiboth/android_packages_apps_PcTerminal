@@ -48,17 +48,31 @@ object Antigravity {
 
     fun isValidSshPort(port: Int): Boolean = port in MIN_SSH_PORT..MAX_SSH_PORT
 
-    /** Parses `SSH_PUB_KEY` and optional `SSH_PORT` from Antigravity's `setup_terminal.sh`. */
+    /**
+     * Parses `SSH_PUB_KEY` and optional `SSH_PORT` from Antigravity's `setup_terminal.sh`. Tolerant of the usual
+     * shell forms (`export`, `readonly`, `declare -r`, `local`, `${VAR:-default}`, a trailing `;` or `&&`); the first
+     * valid assignment wins. Without a usable `SSH_PUB_KEY`, the first OpenSSH public key written anywhere in the
+     * script is used.
+     */
     fun parseSetupScript(script: String): SetupScriptConfig? {
-        val rawKey = findAssignment(script, "SSH_PUB_KEY")?.let(::parseBashQuotedString) ?: return null
-        val sshKey = validateSshPublicKey(rawKey) ?: return null
-        val portRaw = findAssignment(script, "SSH_PORT")
-        val sshPort = if (portRaw == null) {
-            DEFAULT_SSH_PORT
-        } else {
-            parsePortValue(portRaw) ?: return null
-        }
+        val sshKey = findAssignments(script, "SSH_PUB_KEY")
+            .mapNotNull { rhs -> parseBashQuotedString(rhs)?.let(::expandDefault)?.let(::validateSshPublicKey) }
+            .firstOrNull()
+            ?: findBareSshKey(script)
+            ?: return null
+        val ports = findAssignments(script, "SSH_PORT").toList()
+        if (ports.isEmpty()) return SetupScriptConfig(sshKey, DEFAULT_SSH_PORT)
+        val sshPort = ports.firstNotNullOfOrNull(::parsePortValue) ?: return null
         return SetupScriptConfig(sshKey, sshPort)
+    }
+
+    /** Size and variable names of a setup script, for the log: no values, so no key lands in logcat. */
+    fun describeSetupScript(script: String): String {
+        val names = script.lineSequence()
+            .mapNotNull { ASSIGNMENT_NAME.find(it)?.groupValues?.get(1) }
+            .distinct()
+            .joinToString(", ")
+        return "${script.toByteArray(Charsets.UTF_8).size} bytes, assignments: ${names.ifEmpty { "none" }}"
     }
 
     private fun decodeHex(hex: String): ByteArray {
@@ -68,25 +82,29 @@ object Antigravity {
         }
     }
 
-    private fun findAssignment(script: String, varName: String): String? {
+    private fun findAssignments(script: String, varName: String): Sequence<String> {
         val prefix = "$varName="
-        for (rawLine in script.lineSequence()) {
-            val trimmed = rawLine.trimStart()
-            val line = if (trimmed.startsWith("export ")) trimmed.substring(7).trimStart() else trimmed
-            if (line.startsWith(prefix)) {
-                return line.substring(prefix.length)
-            }
-        }
-        return null
+        return script.lineSequence()
+            .map { stripDeclaration(it.trimStart()) }
+            .filter { it.startsWith(prefix) }
+            .map { it.substring(prefix.length) }
     }
+
+    // `export`, `readonly`, `local`, `declare -r` and `typeset -x` in front of an assignment.
+    private fun stripDeclaration(line: String): String = DECLARATION.find(line)?.let { line.substring(it.range.last + 1) } ?: line
+
+    // `${VAR:-value}`, `${VAR-value}`, `${VAR:=value}`: the script's own default is the value it means.
+    private fun expandDefault(value: String): String = DEFAULT_EXPANSION.matchEntire(value.trim())?.groupValues?.get(1) ?: value
+
+    private fun findBareSshKey(script: String): String? = BARE_SSH_KEY.find(script)?.value?.let(::validateSshPublicKey)
+
+    private fun isAllowedTail(tail: String): Boolean = tail.isEmpty() || ALLOWED_TAILS.any { tail.startsWith(it) }
 
     private fun parseBashQuotedString(rhs: String): String? {
         val trimmed = rhs.trimStart()
         if (trimmed.isEmpty()) return null
         val quote = trimmed[0]
-        if (quote != '\'' && quote != '"') {
-            return trimmed.takeWhile { !it.isWhitespace() && it != '#' && it != ';' }
-        }
+        if (quote != '\'' && quote != '"') return takeUnquotedWord(trimmed)
         val out = StringBuilder()
         var i = 1
         while (i < trimmed.length) {
@@ -98,9 +116,7 @@ object Antigravity {
                     continue
                 }
                 if (ch == '\'') {
-                    val tail = trimmed.substring(i + 1).trim()
-                    if (tail.isNotEmpty() && !tail.startsWith("#")) return null
-                    return out.toString()
+                    return out.toString().takeIf { isAllowedTail(trimmed.substring(i + 1).trim()) }
                 }
                 out.append(ch)
                 i++
@@ -111,9 +127,7 @@ object Antigravity {
                     continue
                 }
                 if (ch == '"') {
-                    val tail = trimmed.substring(i + 1).trim()
-                    if (tail.isNotEmpty() && !tail.startsWith("#")) return null
-                    return out.toString()
+                    return out.toString().takeIf { isAllowedTail(trimmed.substring(i + 1).trim()) }
                 }
                 out.append(ch)
                 i++
@@ -127,19 +141,33 @@ object Antigravity {
         val token = when {
             trimmed.startsWith("\"") -> parseSimpleQuoted(trimmed, '"') ?: return null
             trimmed.startsWith("'") -> parseSimpleQuoted(trimmed, '\'') ?: return null
-            else -> trimmed.takeWhile { !it.isWhitespace() && it != '#' && it != ';' }
+            else -> takeUnquotedWord(trimmed)
         }
-        val port = token.toIntOrNull() ?: return null
+        val port = expandDefault(token).trim().toIntOrNull() ?: return null
         return port.takeIf(::isValidSshPort)
     }
 
     private fun parseSimpleQuoted(s: String, quote: Char): String? {
         val end = s.indexOf(quote, startIndex = 1)
         if (end < 0) return null
-        val tail = s.substring(end + 1).trim()
-        if (tail.isNotEmpty() && !tail.startsWith("#")) return null
+        if (!isAllowedTail(s.substring(end + 1).trim())) return null
         return s.substring(1, end)
     }
+
+    // An unquoted word ends at a blank, `#` or `;`, except inside `${...}`.
+    private fun takeUnquotedWord(s: String): String {
+        if (s.startsWith("\${")) {
+            val end = s.indexOf('}')
+            if (end > 0) return s.substring(0, end + 1)
+        }
+        return s.takeWhile { !it.isWhitespace() && it != '#' && it != ';' }
+    }
+
+    private val DECLARATION = Regex("""^(?:(?:export|readonly|local|declare|typeset)(?:\s+-[A-Za-z]+)*\s+)+""")
+    private val ASSIGNMENT_NAME = Regex("""^\s*(?:(?:export|readonly|local|declare|typeset)(?:\s+-[A-Za-z]+)*\s+)*([A-Za-z_][A-Za-z0-9_]*)=""")
+    private val DEFAULT_EXPANSION = Regex("""^\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=](.*)\}$""")
+    private val BARE_SSH_KEY = Regex("""(?:ssh-[a-z0-9-]+|ecdsa-sha2-[a-z0-9-]+|sk-[A-Za-z0-9@.-]+)\s+[A-Za-z0-9+/]{16,}={0,3}(?:[ \t]+[^\s'"`;]+)?""")
+    private val ALLOWED_TAILS = listOf("#", ";", "&&", "||")
 }
 
 /** Parsed SSH configuration from Antigravity's `setup_terminal.sh`. */
@@ -169,17 +197,27 @@ object AntigravityBridge {
         return VmStatus(isInstalled = true, isRunning = container.state == ContainerState.RUNNING)
     }
 
+    /** Starts the chosen container; null when it is up, else the daemon's error ([ContainerError.NOT_FOUND]: none chosen). */
     fun <F> startVm(
         client: ContainerClient<F>,
         dns: List<String>,
         vpn: VpnNetwork?,
         sshKey: String? = null,
         sshPort: Int? = null,
-    ): Boolean = client.startAntigravity(dns, vpn, sshKey, sshPort) is DaemonResult.Ok
+    ): ContainerError? = client.startAntigravity(dns, vpn, sshKey, sshPort).errorOrNull()
 
     fun <F> prepareDirectoryShare(
         client: ContainerClient<F>,
         dns: List<String>,
         vpn: VpnNetwork?,
-    ): Boolean = client.startAntigravity(dns, vpn) is DaemonResult.Ok
+    ): ContainerError? = client.startAntigravity(dns, vpn).errorOrNull()
+
+    /** Makes [name] the container that serves Antigravity (Settings -> Google Antigravity). */
+    fun <F> chooseContainer(client: ContainerClient<F>, name: String): ContainerError? =
+        client.features(FeaturesUpdate(antigravity = name)).errorOrNull()
+
+    /** No container is chosen for Antigravity, or the chosen one is gone: the person picks or installs one. */
+    fun isSetupNeeded(error: ContainerError?): Boolean = error == ContainerError.NOT_FOUND
 }
+
+private fun <T> DaemonResult<T>.errorOrNull(): ContainerError? = (this as? DaemonResult.Failed)?.error

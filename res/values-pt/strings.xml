@@ -176,4 +176,7 @@
     <string name="setting_antigravity_hint">Escolha o contêiner que o Google Antigravity usa.</string>
     <string name="setting_antigravity_off">Desligado</string>
     <string name="setting_antigravity_no_containers">Instale uma distribuição para usá-la com o Antigravity.</string>
+    <string name="antigravity_setup_title">Escolha um contêiner para o Antigravity</string>
+    <string name="antigravity_starting">Iniciando o Linux para o Antigravity…</string>
+    <string name="antigravity_start_failed">O Linux não iniciou. Abra o Terminal para verificar o contêiner.</string>
 </resources>

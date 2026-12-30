@@ -1239,7 +1239,19 @@ directly in a single APK backed by the container chosen in Settings -> **Google 
   container. When Antigravity launches `android-terminal://start` with `setup_terminal.sh` in `ClipData`,
   `AntigravityActivity` parses `SSH_PUB_KEY` and optional `SSH_PORT` (default `2222`, valid range `1024..65535`)
   and calls `startVm`, which sends the `antigravity` daemon command and relies on `pc-containerd`'s shared host
-  network namespace so loopback ports need no forwarding proxy.
+  network namespace so loopback ports need no forwarding proxy. The parser accepts the usual shell forms
+  (`export`, `readonly`, `declare -r`, `local`, `${SSH_PORT:-2222}`, a trailing `;`, `&&` or comment), takes the
+  first valid assignment, and falls back to the first OpenSSH public key written anywhere in the script.
+- **No container chosen yet:** when the daemon answers `not_found` (Settings -> **Google Antigravity** is Off, or
+  the chosen container was deleted), `AntigravityActivity` no longer cancels at once. It asks the person to choose
+  one of their containers for Antigravity, or opens the Terminal's Install page to add a distribution (Debian or
+  Ubuntu work well); the choice reappears when the person comes back to Antigravity's window. Picking a container
+  turns the Settings switch on for it and the same `start` or `SHARE_DIRECTORY` request carries on. Closing the
+  choice answers `RESULT_CANCELED`; a container that fails to start shows a short message and answers the same.
+- **Logs:** every answer other than `RESULT_OK` is logged under the `PcTerminalAntigravity` tag with its reason
+  (caller check, unknown request, missing or unreadable script, script without a usable key or port with only its
+  size and variable names, daemon error code, the person backing out), so `adb logcat -s PcTerminalAntigravity`
+  shows why Antigravity reported "canceled".
 - **Container bridge:** For the chosen container (`features.antigravity`), `pc-containerd` stores the active key
   and port in `antigravity.json`, mounts Android's storage at `/mnt/shared`, adds the `droid` alias (uid/gid 1000,
   passwordless sudo, `/home/droid` linked to the user's home), ensures `openssh-server` (`openssh` on Arch/Void)

@@ -174,4 +174,7 @@
     <string name="setting_antigravity_hint">选择 Google Antigravity 使用的容器。</string>
     <string name="setting_antigravity_off">关闭</string>
     <string name="setting_antigravity_no_containers">请先安装一个发行版以配合 Antigravity 使用。</string>
+    <string name="antigravity_setup_title">为 Antigravity 选择一个容器</string>
+    <string name="antigravity_starting">正在为 Antigravity 启动 Linux…</string>
+    <string name="antigravity_start_failed">Linux 未能启动。请打开终端检查该容器。</string>
 </resources>

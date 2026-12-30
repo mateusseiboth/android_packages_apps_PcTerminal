@@ -176,4 +176,7 @@
     <string name="setting_antigravity_hint">Choose the container Google Antigravity uses.</string>
     <string name="setting_antigravity_off">Off</string>
     <string name="setting_antigravity_no_containers">Install a distribution to use it with Antigravity.</string>
+    <string name="antigravity_setup_title">Choose a container for Antigravity</string>
+    <string name="antigravity_starting">Starting Linux for Antigravity…</string>
+    <string name="antigravity_start_failed">Linux did not start. Open the Terminal to check the container.</string>
 </resources>
