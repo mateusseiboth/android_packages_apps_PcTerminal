@@ -349,6 +349,28 @@ static void add_line(struct script *s, const char *format, ...)
 	s->used += n > 0 ? (size_t)n : 0;
 }
 
+/* What the script did, with the errors of gsettings and dconf, goes to a log in the container, at most two files of
+ * 32 KB. */
+static void add_log(struct script *w)
+{
+	add_line(w, "f=/var/tmp/pc-appearance.log\n");
+	add_line(w, "[ \"$(wc -c 2>/dev/null <\"$f\" || echo 0)\" -lt 32768 ] || mv -f \"$f\" \"$f.old\"\n");
+	add_line(w, ": >>\"$f\" 2>/dev/null && exec >>\"$f\" 2>&1\n");
+	add_line(w, "echo \"== $(date)\"\n");
+}
+
+/* Every value the script sets is also written to a keyfile (kf), in GVariant text (strings keep their quotes), which
+ * add_dconf_check compiles into the person's dconf when gsettings could not reach it. r reads a value the person has
+ * from dconf itself: GSettings answers its default when it runs without dconf. Without the dconf command the keyfile
+ * is /dev/null. */
+static void add_keyfile(struct script *w)
+{
+	add_line(w, "u=${XDG_CONFIG_HOME:-$HOME/.config}/dconf; kf=/dev/null; v=\n");
+	add_line(w, "command -v dconf >/dev/null && mkdir -p \"$u/user.d\" && kf=$u/user.d/50-pc-appearance && : >\"$kf\"\n");
+	add_line(w, "r() { { [ -f \"$kf\" ] && dconf read \"/org/gnome/desktop/$1/$2\"; } || "
+		    "gsettings get \"org.gnome.desktop.$(echo \"$1\" | tr / .)\" \"$2\"; }\n");
+}
+
 /* GTK 3 in a Flatpak asks the settings portal for org.gnome.* only; pc-portal answers org.freedesktop.appearance, so
  * GTK falls back to GSettings with the runtime's schema, whose default is GNOME's lone close button (the container's
  * schema override does not reach it). An app with dconf access (Chrome: GSETTINGS_BACKEND=dconf and the home's
@@ -357,11 +379,27 @@ static void add_line(struct script *s, const char *format, ...)
  * stands in when the container has no schema for it. */
 static void add_button_layout(struct script *w)
 {
-	add_line(w, "l=\"'%s'\"\n", BUTTON_LAYOUT);
-	add_line(w, "case \"$(gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null || "
-		    "dconf read /org/gnome/desktop/wm/preferences/button-layout 2>/dev/null)\" in\n"
-		    "\"$l\"|\"'appmenu:close'\"|\"\") gsettings set org.gnome.desktop.wm.preferences button-layout \"$l\" 2>/dev/null || "
-		    "dconf write /org/gnome/desktop/wm/preferences/button-layout \"$l\" 2>/dev/null ;;\nesac\n");
+	add_line(w, "l=\"'%s'\"; o=$(r wm/preferences button-layout); echo \"button-layout: ${o:-not set}\"\n", BUTTON_LAYOUT);
+	add_line(w, "case \"$o\" in\n"
+		    "\"$l\"|\"'appmenu:close'\"|\"\") gsettings set org.gnome.desktop.wm.preferences button-layout \"$l\" || "
+		    "dconf write /org/gnome/desktop/wm/preferences/button-layout \"$l\"\n"
+		    "printf '[org/gnome/desktop/wm/preferences]\\nbutton-layout=%%s\\n' \"$l\" >>\"$kf\"; v=$l ;;\nesac\n");
+}
+
+/* gsettings exits 0 when the value does not land: GLib's memory backend when dconf's GSettings module is missing,
+ * or no dconf-service on the session bus. dconf reads the database file itself, without the bus, so the layout is
+ * read back and, when it is missing, the database is compiled from the keyfiles: the person's current values
+ * (dumped from the user database only, not the distro's defaults) and, later in the folder so they win, ours. A
+ * database that cannot be dumped is left as it is; one that does not exist yet is made from ours alone. */
+static void add_dconf_check(struct script *w)
+{
+	add_line(w, "c() { echo \"button-layout did not reach dconf, compiling $u/user\"\n"
+		    "echo user-db:user >\"$u/pc-user.profile\"\n"
+		    "DCONF_PROFILE=\"$u/pc-user.profile\" dconf dump / >\"$u/user.d/00-dump\" || "
+		    "{ rm -f \"$u/user.d/00-dump\"; [ ! -e \"$u/user\" ] || { echo \"dconf dump failed, $u/user kept\"; return; }; }\n"
+		    "dconf compile \"$u/user\" \"$u/user.d\" && echo compiled; }\n");
+	add_line(w, "[ -f \"$kf\" ] && [ -n \"$v\" ] && "
+		    "[ \"$(dconf read /org/gnome/desktop/wm/preferences/button-layout)\" != \"$v\" ] && c\n");
 }
 
 /* GTK 4 and libadwaita read color-scheme and accent-color, GTK 3 the theme's name (only Adwaita is swapped: a
@@ -372,30 +410,34 @@ int build_appearance_script(const struct pc_settings *s, unsigned uid, char *out
 	struct script w = { out, cap, 0 };
 	const char *accent = find_accent_name(s->accent);
 	*out = 0;
+	add_log(&w);
 	add_line(&w, "b=/run/user/%u/bus; i=0\n", uid);
 	add_line(&w, "while [ ! -S \"$b\" ] && [ \"$i\" -lt 50 ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done\n");
+	add_keyfile(&w);
 	add_button_layout(&w);
-	add_line(&w, "s() { gsettings set org.gnome.desktop.interface \"$@\" 2>/dev/null; }\n");
+	add_line(&w, "printf '[org/gnome/desktop/interface]\\n' >>\"$kf\"\n");
+	add_line(&w, "s() { gsettings set org.gnome.desktop.interface \"$@\"; echo \"$1=$2\" >>\"$kf\"; }\n");
 	if (s->dark >= 0) {
-		add_line(&w, "s color-scheme '%s'\n", s->dark ? "prefer-dark" : "default");
-		add_line(&w, "case \"$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null)\" in\n"
-			     "\"'Adwaita'\"|\"'Adwaita-dark'\") s gtk-theme '%s' ;;\nesac\n",
+		add_line(&w, "s color-scheme \"'%s'\"\n", s->dark ? "prefer-dark" : "default");
+		add_line(&w, "case \"$(r interface gtk-theme)\" in\n"
+			     "\"'Adwaita'\"|\"'Adwaita-dark'\"|\"\") s gtk-theme \"'%s'\" ;;\nesac\n",
 			 s->dark ? "Adwaita-dark" : "Adwaita");
 	}
 	if (accent)
-		add_line(&w, "s accent-color '%s'\n", accent);
+		add_line(&w, "s accent-color \"'%s'\"\n", accent);
 	if (s->cursor_size)
 		add_line(&w, "s cursor-size %d\n", s->cursor_size);
 	if (s->text_scale)
 		add_line(&w, "s text-scaling-factor %d.%02d\n", s->text_scale / 100, s->text_scale % 100);
 	if (s->clock_24h >= 0)
-		add_line(&w, "s clock-format '%s'\n", s->clock_24h ? "24h" : "12h");
+		add_line(&w, "s clock-format \"'%s'\"\n", s->clock_24h ? "24h" : "12h");
 	/* Qt and KDE apps read their animation speed from kdeglobals, which kwriteconfig keeps as it is otherwise. */
 	if (s->animations >= 0)
 		add_line(&w, "s enable-animations %s\n"
 			     "for k in kwriteconfig6 kwriteconfig5; do command -v $k >/dev/null 2>&1 && "
 			     "$k --file kdeglobals --group KDE --key AnimationDurationFactor %s && break; done\n",
 			 s->animations ? "true" : "false", s->animations ? "1" : "0");
+	add_dconf_check(&w);
 	add_line(&w, "exit 0\n");
 	return w.used < cap ? 1 : 0;
 }

@@ -404,7 +404,9 @@ start (`src/settings.c`, `apply_settings` in `src/session.c`):
   GSettings for GTK. The cursor theme stays the distro's.
 - **Window buttons.** The same script, run even before Android sent any setting, puts
   `org.gnome.desktop.wm.preferences button-layout` `appmenu:minimize,maximize,close` in dconf for Flatpak apps,
-  unless the person chose another layout (see "GTK apps ... draw their own title bar").
+  unless the person chose another layout (see "GTK apps ... draw their own title bar"). What the script did, with
+  the errors of `gsettings` and `dconf`, goes to `/var/tmp/pc-appearance.log` in the container (moved to
+  `pc-appearance.log.old` past 32 KB).
 - **Fonts.** Android's `/system/fonts` and `/product/fonts` are bound read-only at `/run/pc-fonts/system` and
   `/run/pc-fonts/product`, and at every start, where fontconfig is installed, the daemon writes
   `/etc/fonts/conf.d/99-pc-android-fonts.conf` with those two folders: CJK, emoji and every script render on any
@@ -910,11 +912,22 @@ compositor handles minimize and maximize, so at every start (after `write_user_d
   dconf (Chrome's manifest: `GSETTINGS_BACKEND=dconf`, `--talk-name=ca.desrt.dconf`, `~/.config/dconf:ro`), so the
   appearance script of "Android's settings" also writes `button-layout` there as a value, at every start and
   settings change: with `gsettings set`, or `dconf write` when the container has no schema for it. It replaces
-  only no value, ours or GNOME's default `appmenu:close` (gsettings cannot tell a value equal to the default from
-  none), so a layout the person chose stays. It is one value for the whole container, so an app installed while
-  the container runs has it too. Still without the buttons: Flatpak apps with no dconf access (GLib's keyfile
-  backend, `~/.var/app/<id>/config/glib-2.0/settings/keyfile`) and GTK 4 Flatpak apps, which take the portal's
-  answer and, for a key it lacks, GTK's built-in `menu:close`; those need pc-portal's Settings to answer
+  only no value, ours or GNOME's default `appmenu:close` (read with `dconf read`, as GSettings answers its default
+  when it runs without dconf), so a layout the person chose stays. It is one value for the whole container, so an
+  app installed while the container runs has it too.
+- `gsettings set` exits 0 even when the value does not land (GLib's memory backend without
+  `dconf-gsettings-backend`, or no `dconf-service` on the session bus), so the script reads the layout back with
+  `dconf read`, which opens the database file without the bus. When it is missing, the database is compiled
+  without the bus: every value the script sets (layout, dark mode, theme, accent, cursor, font size, clock,
+  animations) is also written to the keyfile `~/.config/dconf/user.d/50-pc-appearance`, the person's current
+  values are dumped next to it as `00-dump` (`dconf dump /` with a profile of only `user-db:user`, so the distro's
+  defaults are not copied in), and `dconf compile ~/.config/dconf/user ~/.config/dconf/user.d` writes the
+  database, ours winning as the later file. A database that cannot be dumped is left as it is; one that does not
+  exist yet is made from our keyfile alone. New processes read the new database; a running app sees it after a
+  restart.
+- Still without the buttons: Flatpak apps with no dconf access (GLib's keyfile backend,
+  `~/.var/app/<id>/config/glib-2.0/settings/keyfile`) and GTK 4 Flatpak apps, which take the portal's answer and,
+  for a key it lacks, GTK's built-in `menu:close`; those need pc-portal's Settings to answer
   `org.gnome.desktop.wm.preferences button-layout` (PcWayland).
 
 ### The app
