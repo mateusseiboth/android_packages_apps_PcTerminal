@@ -15,6 +15,7 @@ struct env_input {
 	const char *lang;  /* Android's language as settings.c's build_lang gives it; NULL: C.UTF-8 */
 	int cursor_size;   /* Android's pointer size; 0: 24 */
 	const char *storage; /* where Android's storage is in the container (PC_STORAGE); NULL or "": the home */
+	int has_fcitx5;      /* Fcitx5 is installed: apps use it as their input method (#734) */
 };
 
 struct exec_env {

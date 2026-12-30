@@ -1,4 +1,6 @@
 /* Pieces of starting and entering a container that need no machine. */
+#include <string.h>
+
 #include "check.h"
 #include "runtime.h"
 
@@ -15,7 +17,7 @@ static void finds_who_owns_the_storage(void)
 static void builds_the_environment_with_overrides(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL, 0 };
 	const char *keys[] = { "LANG", "GDK_BACKEND" }, *values[] = { "pt_BR.UTF-8", "wayland" };
 	CHECK(!build_exec_env(&e, &in, keys, values, 2));
 	CHECK(e.count == 22);
@@ -46,11 +48,29 @@ static void builds_the_environment_with_overrides(void)
 	CHECK_STR(e.vars[18], "XCURSOR_SIZE=48");
 }
 
+/* Fcitx5 installed (#734): Qt and X11 apps use it, GTK reaches it through Wayland's text-input; without it nothing. */
+static void points_apps_at_fcitx5_when_it_is_there(void)
+{
+	struct exec_env e;
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	int count = e.count;
+	for (int i = 0; i < e.count; i++)
+		CHECK(strncmp(e.vars[i], "QT_IM_MODULE=", 13) && strncmp(e.vars[i], "XMODIFIERS=", 11));
+	in.has_fcitx5 = 1;
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK(e.count == count + 2);
+	CHECK_STR(e.vars[count], "QT_IM_MODULE=fcitx");
+	CHECK_STR(e.vars[count + 1], "XMODIFIERS=@im=fcitx");
+	for (int i = 0; i < e.count; i++)
+		CHECK(strncmp(e.vars[i], "GTK_IM_MODULE=", 14));
+}
+
 /* Qt and GTK pick Wayland, X11 programs find xwayland-satellite, and the session's bus and sound. */
 static void points_programs_at_the_session(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
 	const char *keys[] = { "DISPLAY", "QT_QPA_PLATFORM" }, *values[] = { ":1", "xcb" };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK_STR(e.vars[7], "WAYLAND_DISPLAY=/run/pc-wayland/wayland-0");
@@ -72,6 +92,7 @@ int main(void)
 {
 	RUN(finds_who_owns_the_storage);
 	RUN(builds_the_environment_with_overrides);
+	RUN(points_apps_at_fcitx5_when_it_is_there);
 	RUN(points_programs_at_the_session);
 	return CHECK_DONE();
 }

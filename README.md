@@ -881,6 +881,21 @@ picker for a file, asks for the new container's name and hands the fd to `import
   them either. The backup does not include `/media` or the person's `/home` files kept in Android's storage (the
   home is a bind mount of Android's storage, not part of the rootfs).
 
+### Input methods
+
+With Fcitx5 installed in a container (`fcitx5` with the engines a language needs: `fcitx5-unikey` or `fcitx5-bamboo`
+for Vietnamese, `fcitx5-mozc`, `fcitx5-chinese-addons`, `fcitx5-hangul`...), its session starts it once, as the
+container's user (an `input-method` piece of `session.c`, `fcitx5 --replace`). Ubuntu's im-config would start it only
+in an X session, which this is not (#734). Its Wayland frontend binds PcWayland's `zwp_input_method_v2`, and the text
+fields of Wayland apps then go to Fcitx5 instead of Android's keyboard; stopping Fcitx5 gives them back.
+
+The exec environment of such a container also sets `QT_IM_MODULE=fcitx` (Qt 5 has no text-input of that version and
+Qt 6 not always) and `XMODIFIERS=@im=fcitx` (X11 apps, through XIM); `GTK_IM_MODULE` stays unset, so GTK 3 and 4 use
+Wayland's text-input, which reaches Fcitx5 through the compositor. Without Fcitx5 none of this is set or started.
+Chromium, Chrome and Electron apps on Wayland need `--enable-wayland-ime --wayland-text-input-version=3` on their
+command line (Chrome: `chrome://flags`, "Wayland text-input-v3"; Electron apps: their `.desktop` Exec or a flags file).
+IBus is not served: its Wayland frontend speaks `zwp_input_method_v1`, which PcWayland does not offer.
+
 ### Window buttons
 
 GTK apps (Firefox, GNOME apps) draw their own title bar, and GNOME's default `button-layout` shows only close. The

@@ -780,6 +780,7 @@ struct exec_request {
 	int use_pty, rows, cols;
 	struct pc_settings settings;
 	char lang[48];
+	int has_fcitx5;
 	struct exec_env env;
 };
 
@@ -868,7 +869,8 @@ static const char *read_env(struct request *q, struct exec_request *x)
 		keys[n] = m->key;
 		values[n++] = m->str;
 	}
-	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty, x->lang, x->settings.cursor_size, x->storage };
+	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty, x->lang, x->settings.cursor_size, x->storage,
+				x->has_fcitx5 };
 	return build_exec_env(&x->env, &in, keys, values, n) ? fail(q, "bad_request", "env has a name that is not valid") : NULL;
 }
 
@@ -878,7 +880,21 @@ static void build_settings_path(const struct request *q, char *out, size_t cap)
 	snprintf(out, cap, "%s/%u/" SETTINGS_FILE, q->s->env->data_root, q->user);
 }
 
-/* Android's settings and the LANG they give in this container (settings.h). */
+/* Whether Fcitx5 is installed in the rootfs, where the distros put it (#734). */
+static int has_fcitx5(int root)
+{
+	static const char *const PATHS[] = { "usr/bin/fcitx5", "usr/local/bin/fcitx5" };
+	for (size_t i = 0; root >= 0 && i < sizeof PATHS / sizeof *PATHS; i++) {
+		int fd = open_in_root(root, PATHS[i], O_PATH, 0);
+		if (fd >= 0) {
+			close(fd);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Android's settings and the LANG they give in this container (settings.h), and its input method. */
 static void read_exec_settings(struct request *q, const struct container *c, struct exec_request *x)
 {
 	char path[PATH_MAX];
@@ -886,6 +902,7 @@ static void read_exec_settings(struct request *q, const struct container *c, str
 	read_settings(path, &x->settings);
 	int root = open_rootfs(q, c);
 	build_lang(root, &x->settings, x->lang, sizeof x->lang);
+	x->has_fcitx5 = has_fcitx5(root);
 	if (root >= 0)
 		close(root);
 }
@@ -945,7 +962,7 @@ static int build_session_target(struct request *q, const struct container *c, st
 	set_account(&x, c, 0);
 	read_shell(q, c, &x);
 	read_exec_settings(q, c, &x);
-	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage };
+	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage, x.has_fcitx5 };
 	int root = open_rootfs(q, c);
 	build_exec_cgroup_path(q, c, cgroup_dir, sizeof cgroup_dir);
 	*t = (struct session_target){ q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,

@@ -316,6 +316,16 @@ static void build_camera(struct command *c, program_paths paths) { add_arg(c, "%
  * PcWayland's org.freedesktop.a11y.KeyboardMonitor (x11/pc-a11y, started by D-Bus when Orca asks for it). */
 static void build_screen_reader(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
 
+/* Fcitx5, when the container has it (#734): once per session, as the container's user, with the session's Wayland and
+ * X11. Its Wayland frontend binds PcWayland's zwp_input_method_v2, so it serves the text fields of Wayland apps
+ * instead of Android's keyboard; Ubuntu's im-config would start it only in an X session, which this is not.
+ * --replace takes over from one the person started by hand. */
+static void build_input_method(struct command *c, program_paths paths)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "--replace");
+}
+
 static int is_screen_reader_off(const struct session_target *t)
 {
 	struct pc_features f;
@@ -405,7 +415,7 @@ static void build_user_environment(struct command *c, program_paths paths)
 	add_arg(c, "i=0; until systemctl --user show-environment >/dev/null 2>&1 || [ $i -ge 90 ]; do sleep 1; i=$((i + 1)); done\n"
 		   "exec systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_DATA_DIRS "
 		   "XDG_DESKTOP_PORTAL_DIR XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME XCURSOR_SIZE "
-		   "PULSE_SERVER BROWSER PC_STORAGE FLATPAK_USER_DIR LANG PATH\n");
+		   "PULSE_SERVER BROWSER PC_STORAGE FLATPAK_USER_DIR LANG PATH QT_IM_MODULE XMODIFIERS\n");
 }
 
 /* The bus piece runs while a dbus-daemon of the session's runs: one started with --system (or the system's
@@ -745,6 +755,7 @@ static const struct piece PIECES[] = {
 	  { { { "xwayland-satellite", "Xwayland" }, build_satellite, 1 }, { { "xwayland-satellite", "Xwayland" }, build_satellite, 0 } },
 	  NULL, 0, NULL },
 	{ "tray-x11", { "pc-tray-x11" }, { { { "pc-tray-x11" }, build_tray, 1 } }, NULL, 0, NULL },
+	{ "input-method", { "fcitx5" }, { { { "fcitx5" }, build_input_method, 0 } }, NULL, 0, NULL },
 	{ "antigravity-ssh",
 	  { "sshd", "dropbear" },
 	  { { { "sh", "sshd", "ssh-keygen" }, build_antigravity_sshd, 0 },
