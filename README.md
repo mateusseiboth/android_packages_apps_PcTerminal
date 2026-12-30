@@ -31,6 +31,8 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   `shell` user with adbd's groups. With **Rooted debugging** on in Developer options it opens as root (the su
   domain), as `adb shell` does after `adb root`; the system has no `su`. For a PC without a network
   or a second computer for adb, and for apps such as Termux that do not run in the desktop's Android user.
+- **Linux browser** (Settings, off by default): links that Android apps open (http and https) open in a browser in a
+  container, Google Chrome or Firefox in Ubuntu for example (below, "Linux browser").
 - **USB devices and drives**: the USB button (or **USB devices** on the first page) lists what is plugged in. Share
   a device with a container (flashrom with a CH341A and phone flashing tools reach it through libusb, the Arduino IDE
   and esptool through its serial port, browsers a FIDO2 key through its HID raw node) or
@@ -1011,6 +1013,41 @@ The daemon's `updates` and `upgrade` (above, "Updates") get their buttons and no
 - **Update**, from the page or the notification, shows "Updating <container>" on that notification while `updates`
   says `upgrading`, then "<container> is up to date" or that it could not be updated (with Update again). The store's
   ids are 52901 to 52909; these take 52910 and 52911.
+
+### Linux browser
+
+Android apps' web links can open in a browser of a container (#727), so a link tapped in Gmail or Messages lands in
+the Linux Chrome or Firefox with its tabs, extensions and sign-ins (`browser/`, `core/.../LinuxBrowser.kt`).
+
+- **Settings**: "Open web links in a Linux browser", **off by default**. On, it enables the activity-alias
+  `LinuxBrowser` (`android:enabled="false"` in the manifest, `PackageManager.setComponentEnabledSetting`; off puts
+  it back to the manifest's state, so Android drops it from the browsers and from the browser role) and offers
+  Android's "set as default browser" question (`RoleManager.createRequestRoleIntent(ROLE_BROWSER)`), or its Default
+  apps page (`Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS`) when the role is already this app's; the "Choose
+  default browser" button does the same later. Then the container (the first one until the person picks) and the
+  browser: "System default (xdg-open)" or one of the container's launcher entries that list
+  `x-scheme-handler/https` in `MimeType` (`apps` version 2), except the X11 bundle's "Android" entry. Picking
+  another container goes back to xdg-open. The choices are kept per Android user (`linux_browser` preferences),
+  as is the alias state, so it works in the desktop's user (user 10) like any other setting of the app.
+- **The alias** handles `VIEW` of `http` and `https` with `DEFAULT` and `BROWSABLE`, labelled "Linux browser". Its
+  `LinuxBrowserActivity` (`Theme.NoDisplay`, not exported itself) has no window: it reads the link and the caller
+  (`Activity.getLaunchedFromPackage`), finishes, and hands the link to `LinuxLinks` on a thread.
+- **Forwarding**: anything but `http://` or `https://` followed by a link without spaces or control characters (at
+  most 16000 characters) is refused. The container starts with the current network and VPN (`start`, as for an app
+  opened from the launcher; a toast says so when it was stopped), then `exec` with `track` runs the browser's
+  `Exec` (`exec_args`: `%u %U %f %F` take the link, `%c` the name, `%i` the icon, the other codes go away, and an
+  `Exec` without a link code gets the link as its last word) or `xdg-open <link>`. The link is always one word of
+  `argv`, never a shell line, and starts with its scheme, so it is never read as an option. The environment adds
+  the launcher's display variables (PcWayland's `Launch.environment`) and an **empty `BROWSER`**: the default
+  `BROWSER` is the bundle's xdg-open, which the distro's xdg-utils falls back to when no Linux app takes the link,
+  and it would send the link back to Android. `launch_status`, on a connection of its own (the daemon keeps the launch's
+  until the command ends), waits 3 s: a browser still running, or one that
+  ended with 0 (it handed the link to its running copy), opened the link.
+- **Back to Android**: when the container cannot start, the command fails or ends with an error within those 3 s,
+  a toast says so and the link opens in an Android browser: the only other app for it directly, else Android's
+  chooser without the Linux browser (`EXTRA_EXCLUDE_COMPONENTS`). A link that the compositor (PcWayland) starts,
+  which is a Linux app's link through the bundle's xdg-open, goes the same way at once: sent back to the container
+  it would go round forever.
 
 ## Protocol
 
