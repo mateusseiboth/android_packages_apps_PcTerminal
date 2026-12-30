@@ -7,8 +7,9 @@
 
 #include <stddef.h>
 
-/* Files in the rootfs. The first is written when the container is created and removed once the packages are in:
- * only a container that has it is retried at its starts (a container made before this existed is left alone). */
+/* Files in the rootfs. The first is written when the container is created and removed once the packages are in;
+ * the second holds the stamp of the list a run installed. A start retries a container that has the first, or whose
+ * second is missing or holds another stamp (a container made before the list changed, #735). */
 #define BASE_TODO "var/lib/pc-containerd/base-packages.todo"
 #define BASE_DONE "var/lib/pc-containerd/base-packages.done"
 /* Why the last run failed, as its exit status: the daemon reads it here, since the script runs inside the container
@@ -25,9 +26,17 @@ struct base_profile;
 /* The profile of a distribution (the name images.linuxcontainers.org gives it); NULL when it has none. */
 const struct base_profile *find_base_profile(const char *distro);
 
+/* The stamp of the profile's package list (16 hex digits) into out; -1 when it does not fit. It changes whenever a
+ * name of the list does. */
+#define BASE_STAMP_MAX 17
+int build_base_stamp(const struct base_profile *p, char *out, size_t cap);
+/* True when text, BASE_DONE's contents with or without its newline, is the stamp of the profile's list today. */
+int is_base_stamp_current(const struct base_profile *p, const char *text);
+
 /* The sh script of the profile into out; -1 when it does not fit. A waited script (a request is waiting for it)
  * queues behind another run and always runs; a background one gives up when another runs and tries once per start
- * of the container. It removes BASE_TODO and writes BASE_DONE when the sound packages are in; the optional ones
+ * of the container. It installs only the packages the container lacks, removes nothing, and removes BASE_TODO and
+ * writes the stamp to BASE_DONE when the sound packages are in; the optional ones
  * (drivers of GPUs the packages may not name the same everywhere) never fail it. Its log is BASE_LOG; a failure writes
  * its BASE_FAIL_* code to BASE_FAILED. */
 int build_base_script(const struct base_profile *p, int is_waited, char *out, size_t cap);

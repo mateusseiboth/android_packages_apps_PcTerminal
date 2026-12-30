@@ -179,7 +179,7 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | portal | `/run/pc-x11/bin/pc-portal`, the backend of xdg-desktop-portal: Android's file picker, screenshots, screen sharing, printing, keeping the screen on, Android's look | nothing: the X11 bundle; `xdg-desktop-portal` (a base package, below) for apps to reach it |
 | Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
-| sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo`, at most once per start | the package manager and a network |
+| sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo` or its `base-packages.done` lacks the stamp of today's list, at most once per start | the package manager and a network |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
 | cameras | `/run/pc-x11/bin/pc-camera`, Android's cameras as PipeWire camera nodes (PcWayland's `x11/pc-camera`; it waits for PipeWire and the bridge, and logs to `/var/tmp/pc-camera.log`) | nothing: the X11 bundle, and PipeWire for apps to see them |
 | Android's sound devices | `/run/pc-x11/bin/pc-audio`, Android's outputs and inputs as PipeWire sinks and sources (PcWayland's `x11/pc-audio`). pc-portal starts it itself with its log, so this piece is skipped while the portal is starting in the same round; it starts pc-audio only when the portal already ran without it (it ended, or the portal left because another one serves the bus) or the bundle has no portal. A second pc-audio finds its lock taken and ends | nothing: the X11 bundle, and PipeWire |
@@ -229,8 +229,8 @@ Host trials (`--rootless`) map only container root, so they start no session.
   minute for the session bus and, as long as it takes, for the compositor, keeping the notifications
   meanwhile.
 - **Portals.** `pc-portal` serves `org.freedesktop.impl.portal.desktop.capivaos` on the session bus for the
-  distro's `xdg-desktop-portal` (a base package of every new container, below; Flatpak pulls it in too; in an
-  older container, "Install sound and graphics" in the manager or `dnf install xdg-desktop-portal`), which the
+  distro's `xdg-desktop-portal` (a base package, below: an older container gets it at its next start; Flatpak
+  pulls it in too), which the
   default `exec` environment points at the bundle's backends and `capivaos-portals.conf`
   (`XDG_CURRENT_DESKTOP=CapivaOS`, `XDG_DESKTOP_PORTAL_DIR=/run/pc-x11/share/xdg-desktop-portal/portals`). Flatpak
   apps, Chrome and GTK apps get Android's document picker, print dialog and screenshots, and Android's dark mode and
@@ -301,7 +301,7 @@ installs them (`containerd/src/basepkgs.c`):
 
 | Distributions (images.linuxcontainers.org) | Package manager |
 | --- | --- |
-| Debian, Ubuntu, Mint, Kali, Devuan | `apt-get install -y --no-install-recommends` (non-interactive) |
+| Debian, Ubuntu, Mint, Kali, Devuan | `apt-get install -y --no-install-recommends --no-remove` (non-interactive) |
 | Fedora, CentOS, AlmaLinux, Rocky, Oracle, openEuler, Amazon Linux | `dnf -y --setopt=install_weak_deps=False install` |
 | Arch, CachyOS | `pacman -Sy --needed archlinux-keyring`, then `pacman -Su --needed --noconfirm` with the packages, after the keyring is made |
 | Alpine | `apk add` |
@@ -364,9 +364,20 @@ How it runs:
   container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
   script in the background, once at each start of the container, until it works (it removes the file and writes
   `base-packages.done`). A second run is skipped while one still runs.
-- **Containers made before** have no pending file and are never changed by themselves. **Manage containers >
-  Install sound and graphics** runs the same step on one (it starts a stopped container); PipeWire starts with the
-  session when it ends.
+- **Only what is missing goes in.** The script asks the package database first (`dpkg-query`, `rpm -q
+  --whatprovides`, `pacman -T`, `apk info -e`, `xbps-query`) and installs only the packages the container lacks;
+  when it lacks none, nothing is refreshed or installed. Nothing is removed: apt runs with `--no-remove`, and
+  pacman, dnf, zypper, apk and xbps refuse a conflict rather than remove a package when no one answers. The
+  person's own packages stay as they are.
+- **When the list changes** (#735), older containers catch up. A successful run writes the stamp of the list it
+  installed to `base-packages.done` (a hash of the profile's sound and optional names, `build_base_stamp`). At each
+  start the session's `base-packages` piece compares it with today's list: when the file is missing (a container
+  made before the packages were installed at creation), empty (written before the stamp) or holds another stamp,
+  the same script runs again in the background, once per start, without holding the start, and installs the
+  names the container does not have yet (`xdg-desktop-portal`, `dconf`, `gnome-keyring`, CUPS,
+  `dbus-user-session` for containers made before them). Once it succeeds the stamp matches and nothing runs
+  until the list changes again. **Manage containers > Install sound and graphics** runs the same step now on one
+  (it starts a stopped container); PipeWire starts with the session when it ends.
 
 ### Android's settings
 
@@ -840,8 +851,8 @@ The `user-manager` piece (as root, `session.c`, `USER_MANAGER_SCRIPT`; it ends a
   `systemctl daemon-reload` when it wrote a drop-in, and `systemctl start user@1000.service`.
 
 When the distro has the user's `dbus.socket` (Fedora and Arch with D-Bus; Debian and Ubuntu with
-`dbus-user-session`, one of the base packages of new containers since 2026-12-29; an older container gets it from
-**Install sound and graphics** or `apt install dbus-user-session`), the session bus is the one the user's
+`dbus-user-session`, one of the base packages since 2026-12-29; an older container gets it at its next start),
+the session bus is the one the user's
 manager serves at `unix:path=/run/user/1000/bus`, and systemd registers `org.freedesktop.systemd1` on it. The `bus`
 piece then waits up to 30 s for that socket and steps aside when it appears; only when it does not (the manager did
 not start) it runs our `dbus-daemon` as before. The session's pieces (notifications, portal, tray, media players,

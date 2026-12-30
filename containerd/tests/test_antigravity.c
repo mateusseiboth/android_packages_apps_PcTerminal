@@ -207,6 +207,13 @@ static void starts_sshd_only_for_chosen_antigravity_container(void)
 	snprintf(procs, sizeof procs, "%s/cgroup.procs", cgroup_dir);
 	fake_write(procs, "");
 	fake_add_process(cgroup_dir, INIT_PID, "pc-init");
+	/* Its base packages are in, with today's list: only the SSH pieces start. */
+	char stamp[BASE_STAMP_MAX + 1];
+	CHECK(!build_base_stamp(find_base_profile("debian"), stamp, BASE_STAMP_MAX));
+	strcat(stamp, "\n");
+	snprintf(cmd, sizeof cmd, "mkdir -p %s/var/lib/pc-containerd", rootfs);
+	CHECK(!system(cmd));
+	fake_write(fake_path("rootfs/" BASE_DONE), stamp);
 
 	struct antigravity_auth auth = { 2233, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest antigravity\n" };
 	CHECK(!save_antigravity_auth(&fake_env, 10, &auth));
