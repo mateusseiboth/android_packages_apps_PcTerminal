@@ -142,4 +142,51 @@ class ContainerClientTest {
         assertEquals("""{"id":2,"cmd":"antigravity"}""" + "\n", transport.sent[1].first)
         assertEquals(DaemonResult.Ok("debian"), defaultConfig)
     }
+
+    @Test
+    fun listsTheDesktopEntriesWithTheirFieldCodes() {
+        val transport = ScriptedTransport(
+            reply(
+                """{"id":1,"ok":true,"apps":[{"id":"firefox","name":"Firefox","exec":"firefox %u","argv":["firefox"],"icon":"firefox",""" +
+                    """"exec_args":["firefox","%u"],"mime_types":["text/html","x-scheme-handler/https"],"file":"/usr/share/applications/firefox.desktop"},""" +
+                    """{"id":"old","name":"Old","argv":["old"]},{"name":"no id"}]}""",
+            ),
+        )
+        val result = ContainerClient(transport).apps("ubuntu", "pt_BR")
+        assertEquals("""{"id":1,"cmd":"apps","name":"ubuntu","version":2,"locale":"pt_BR"}""" + "\n", transport.sent.single().first)
+        assertEquals(
+            DaemonResult.Ok(
+                listOf(
+                    DesktopApp("firefox", "Firefox", listOf("firefox", "%u"), "firefox", listOf("text/html", "x-scheme-handler/https"), "/usr/share/applications/firefox.desktop"),
+                    DesktopApp("old", "Old", listOf("old")),
+                ),
+            ),
+            result,
+        )
+    }
+
+    @Test
+    fun launchesWithoutATerminalAndFollowsTheLaunch() {
+        val transport = ScriptedTransport(reply("""{"id":1,"ok":true,"pid":42,"launch":"L1-2-0"}"""))
+        val launch = ContainerClient(transport).launch("ubuntu", listOf("xdg-open", "https://a.b"), mapOf("BROWSER" to ""))
+        assertEquals(
+            """{"id":1,"cmd":"exec","name":"ubuntu","argv":["xdg-open","https://a.b"],"env":{"BROWSER":""},"pty":false,"track":true}""" + "\n",
+            transport.sent.single().first,
+        )
+        assertEquals(DaemonResult.Ok("L1-2-0"), launch)
+    }
+
+    @Test
+    fun readsHowALaunchEnded() {
+        val transport = ScriptedTransport(reply("""{"id":1,"ok":true,"state":"exited","status":3,"signal":0,"elapsed_ms":30,"stderr":"no display"}"""))
+        val status = ContainerClient(transport).launchStatus("L1-2-0", 3000)
+        assertEquals("""{"id":1,"cmd":"launch_status","launch":"L1-2-0","wait_ms":3000}""" + "\n", transport.sent.single().first)
+        assertEquals(DaemonResult.Ok(LaunchStatus(isRunning = false, status = 3, elapsedMs = 30, stderr = "no display")), status)
+    }
+
+    @Test
+    fun aDaemonThatDoesNotFollowLaunchesGivesNoLaunchId() {
+        val transport = ScriptedTransport(reply("""{"id":1,"ok":true,"pid":42}"""))
+        assertEquals(DaemonResult.Ok<String?>(null), ContainerClient(transport).launch("ubuntu", listOf("xdg-open", "https://a.b"), emptyMap()))
+    }
 }
