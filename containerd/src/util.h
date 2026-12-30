@@ -10,3 +10,6 @@ int save_text_file(const char *path, const char *text, unsigned mode);
 int make_dirs(const char *path, unsigned mode);
 /* rm -rf below dirfd's name without following links or entering other file systems. */
 int remove_tree_at(int dirfd, const char *name);
+/* chown -R uid:gid of dirfd's name, without following links or entering other file systems; only entries owned
+ * otherwise change. The number changed, 0 when name is missing, -1 when one could not be changed (the rest are). */
+int chown_tree_at(int dirfd, const char *name, unsigned uid, unsigned gid);

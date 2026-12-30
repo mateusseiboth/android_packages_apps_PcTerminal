@@ -108,3 +108,56 @@ int remove_tree_at(int dirfd, const char *name)
 		return -1;
 	return unlinkat(dirfd, name, AT_REMOVEDIR);
 }
+
+struct owner {
+	uid_t uid;
+	gid_t gid;
+	dev_t dev;
+	int changed, failed;
+};
+
+static void own_entry(int dirfd, const char *name, struct owner *o);
+
+static void own_children(int fd, struct owner *o)
+{
+	DIR *d = fdopendir(fd);
+	if (!d) {
+		close(fd);
+		o->failed = 1;
+		return;
+	}
+	for (struct dirent *e; (e = readdir(d));) {
+		if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+			own_entry(dirfd(d), e->d_name, o);
+	}
+	closedir(d);
+}
+
+static void own_entry(int dirfd, const char *name, struct owner *o)
+{
+	struct stat st;
+	if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) || st.st_dev != o->dev)
+		return;
+	int is_owned = st.st_uid == o->uid && st.st_gid == o->gid;
+	int failed = !is_owned && fchownat(dirfd, name, o->uid, o->gid, AT_SYMLINK_NOFOLLOW);
+	o->failed |= failed;
+	o->changed += !is_owned && !failed;
+	if (!S_ISDIR(st.st_mode))
+		return;
+	int fd = openat(dirfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) {
+		o->failed = 1;
+		return;
+	}
+	own_children(fd, o);
+}
+
+int chown_tree_at(int dirfd, const char *name, unsigned uid, unsigned gid)
+{
+	struct stat st;
+	if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW))
+		return errno == ENOENT ? 0 : -1;
+	struct owner o = { uid, gid, st.st_dev, 0, 0 };
+	own_entry(dirfd, name, &o);
+	return o.failed ? -1 : o.changed;
+}

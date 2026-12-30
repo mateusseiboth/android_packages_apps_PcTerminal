@@ -93,8 +93,10 @@ int build_exec_env(struct exec_env *e, const struct env_input *in, const char *c
 		{ "DBUS_SESSION_BUS_ADDRESS", bus },
 		{ "PULSE_SERVER", pulse },
 		{ "container", "pc-containerd" },
-		/* flatpak --user installs in the container, where the menu finds its apps (container_files.c). */
-		{ "FLATPAK_USER_DIR", "/var/lib/flatpak-user" },
+		/* flatpak --user installs in the container, where the menu finds its apps (container_files.c). The
+		 * user's alone: root's flatpak with it set wrote root's files there, and the user's then failed
+		 * with "Permission denied" (#735). Root keeps its own user installation in its home. */
+		{ "FLATPAK_USER_DIR", in->uid ? "/var/lib/flatpak-user" : NULL },
 		/* Links and files go to Android when no Linux app takes them: the distro's xdg-open (xdg-utils)
 		 * and Python's webbrowser fall back to $BROWSER, the bundle's xdg-open (PcWayland/x11). */
 		{ "BROWSER", "/run/pc-x11/bin/xdg-open" },
@@ -121,7 +123,7 @@ int build_exec_env(struct exec_env *e, const struct env_input *in, const char *c
 	};
 	int failed = 0;
 	for (size_t i = 0; i < sizeof DEFAULTS / sizeof *DEFAULTS; i++)
-		failed |= set_var(&b, DEFAULTS[i][0], DEFAULTS[i][1]);
+		failed |= DEFAULTS[i][1] && set_var(&b, DEFAULTS[i][0], DEFAULTS[i][1]);
 	for (size_t i = 0; in->has_fcitx5 && i < sizeof INPUT_METHOD / sizeof *INPUT_METHOD; i++)
 		failed |= set_var(&b, INPUT_METHOD[i][0], INPUT_METHOD[i][1]);
 	if (in->use_pty)

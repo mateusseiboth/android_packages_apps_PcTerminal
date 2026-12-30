@@ -88,11 +88,36 @@ static void points_programs_at_the_session(void)
 	CHECK(e.count == 20);
 }
 
+static int has_var(const struct exec_env *e, const char *prefix)
+{
+	for (int i = 0; i < e->count; i++)
+		if (!strncmp(e->vars[i], prefix, strlen(prefix)))
+			return 1;
+	return 0;
+}
+
+/* #735: /var/lib/flatpak-user is the user's installation. Root's flatpak with it set (a root terminal's
+ * `flatpak install`, or any command without --system) wrote root's files into it, and the user's flatpak then
+ * failed with "Permission denied". Root keeps its own user installation, in /root. */
+static void leaves_the_users_flatpak_to_the_user(void)
+{
+	struct exec_env e;
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK(has_var(&e, "FLATPAK_USER_DIR=/var/lib/flatpak-user"));
+	in.uid = 0;
+	in.home = "/root";
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK(!has_var(&e, "FLATPAK_USER_DIR="));
+	CHECK(has_var(&e, "XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:"));
+}
+
 int main(void)
 {
 	RUN(finds_who_owns_the_storage);
 	RUN(builds_the_environment_with_overrides);
 	RUN(points_apps_at_fcitx5_when_it_is_there);
 	RUN(points_programs_at_the_session);
+	RUN(leaves_the_users_flatpak_to_the_user);
 	return CHECK_DONE();
 }
