@@ -168,5 +168,29 @@
                     android:host="start" />
             </intent-filter>
         </activity>
+
+        <!-- The Linux browser (README, "Linux browser"): an Android app's http and https links open in a browser of a
+             container. Only through the LinuxBrowser alias, disabled until the switch in Settings turns it on. -->
+        <activity
+            android:name=".browser.LinuxBrowserActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <activity-alias
+            android:name=".LinuxBrowser"
+            android:targetActivity=".browser.LinuxBrowserActivity"
+            android:label="@string/linux_browser_label"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

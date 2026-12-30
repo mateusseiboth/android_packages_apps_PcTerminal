@@ -248,6 +248,22 @@ class ContainerClient<F>(private val transport: Transport<F>) {
     fun unshareDisk(name: String, disk: String): DaemonResult<Unit> =
         request(mapOf("cmd" to "disk_unshare", "name" to name, "disk" to disk)) { }
 
+    /** The desktop entries of [name] (PROTOCOL.md, `apps` version 2, launcher entries only), in [locale] when given. */
+    fun apps(name: String, locale: String?): DaemonResult<List<DesktopApp>> {
+        val fields = mapOf("cmd" to "apps", "name" to name, "version" to APPS_VERSION) + listOfNotNull(locale?.let { "locale" to it })
+        return request(fields) { reply -> (reply["apps"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.toDesktopApp() } }
+    }
+
+    /**
+     * Runs [argv] without a terminal, followed by the daemon (PROTOCOL.md, `exec` with `track`): the launch id for
+     * [launchStatus], null from a daemon that does not follow launches. The daemon then keeps this connection until the
+     * command ends (at most 120 s) to send its `exit` event: ask [launchStatus] on another connection.
+     */
+    fun launch(name: String, argv: List<String>, env: Map<String, String>): DaemonResult<String?> =
+        request(mapOf("cmd" to "exec", "name" to name, "argv" to argv, "env" to env, "pty" to false, "track" to true)) { reply ->
+            (reply["launch"] as? String)?.ifEmpty { null }
+        }
+
     private fun <T> request(
         fields: Map<String, Any?>,
         fd: F? = null,
@@ -276,6 +292,23 @@ class ContainerClient<F>(private val transport: Transport<F>) {
 }
 
 private fun Map<*, *>.long(key: String): Long? = (this[key] as? Number)?.toLong()
+
+private fun Map<*, *>.strings(key: String): List<String> = (this[key] as? List<*>).orEmpty().filterIsInstance<String>()
+
+/** The `apps` version that has `exec_args`, `mime_types` and `file`. */
+private const val APPS_VERSION = 2
+
+private fun Map<*, *>.toDesktopApp(): DesktopApp? {
+    val id = this["id"] as? String ?: return null
+    return DesktopApp(
+        id,
+        this["name"] as? String ?: id,
+        strings("exec_args").ifEmpty { strings("argv") },
+        this["icon"] as? String ?: "",
+        strings("mime_types"),
+        this["file"] as? String ?: "",
+    )
+}
 
 private fun Map<*, *>.containerOf(): Container =
     (this["container"] as? Map<*, *>)?.toContainer() ?: throw IOException("no container in the reply")

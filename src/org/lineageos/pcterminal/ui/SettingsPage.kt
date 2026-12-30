@@ -60,6 +60,7 @@ fun SettingsPage(ui: TerminalUi, viewModel: TerminalViewModel) {
                 }
             }
         }
+        item { LinuxBrowserCard(ui.containers) }
         item { AntigravityCard(ui, viewModel) }
     }
 }
@@ -102,7 +103,7 @@ private fun AntigravityCard(ui: TerminalUi, viewModel: TerminalViewModel) {
 }
 
 @Composable
-private fun ChoiceButton(label: String, isSelected: Boolean, onClick: () -> Unit) {
+internal fun ChoiceButton(label: String, isSelected: Boolean, onClick: () -> Unit) {
     if (isSelected) {
         Button(onClick = onClick) { Text(label) }
     } else {
