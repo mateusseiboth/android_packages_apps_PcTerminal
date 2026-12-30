@@ -60,6 +60,14 @@ class ContainerClientTest {
     }
 
     @Test
+    fun opensAnIconFileByPath() {
+        val transport = ScriptedTransport(reply("""{"id":1,"ok":true,"fd":true,"format":"png","size":4182}""", "ICON"))
+        val result = ContainerClient(transport).icon("debian", "/usr/share/pixmaps/gimp.png")
+        assertEquals("""{"id":1,"cmd":"icon","name":"debian","path":"/usr/share/pixmaps/gimp.png"}""" + "\n", transport.sent.single().first)
+        assertEquals(DaemonResult.Ok("ICON"), result)
+    }
+
+    @Test
     fun aRootShellAsksForRoot() {
         val transport = ScriptedTransport(reply("""{"id":1,"ok":true,"pid":7,"fd":true}""", "PTY"))
         ContainerClient(transport).openShell("debian", 24, 80, asRoot = true)
