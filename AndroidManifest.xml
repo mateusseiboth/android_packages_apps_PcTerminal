@@ -138,13 +138,14 @@
             android:authorities="com.android.virtualization.terminal.provider"
             android:exported="true" />
 
-        <!-- Handles AVF directory sharing and android-terminal://start setup handoff for Google Antigravity. -->
+        <!-- Handles AVF directory sharing and android-terminal://start setup handoff for Google Antigravity.
+             No noHistory: it waits for the person while the Install page is open in the Terminal's window. -->
         <activity
             android:name=".AntigravityActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:theme="@style/Theme.PcTerminal.Antigravity">
             <intent-filter>
                 <action android:name="com.android.virtualization.terminal.action.SHARE_DIRECTORY" />
                 <category android:name="android.intent.category.DEFAULT" />

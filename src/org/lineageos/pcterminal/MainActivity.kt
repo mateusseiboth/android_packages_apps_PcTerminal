@@ -39,10 +39,11 @@ class MainActivity : ComponentActivity() {
         showRequested(intent)
     }
 
-    // The notifications of Linux updates open the containers' page (updates/LinuxUpdates.kt).
+    // The notifications of Linux updates open the containers' page (updates/LinuxUpdates.kt); Antigravity's
+    // container choice opens the Install page (AntigravityActivity).
     private fun showRequested(intent: Intent) {
-        if (!intent.getBooleanExtra(EXTRA_SHOW_MANAGE, false)) return
-        ViewModelProvider(this)[TerminalViewModel::class.java].showWhenLoaded(Page.MANAGE)
+        val page = REQUESTED_PAGES.entries.firstOrNull { intent.getBooleanExtra(it.key, false) }?.value ?: return
+        ViewModelProvider(this)[TerminalViewModel::class.java].showWhenLoaded(page)
     }
 
     // PcWayland opens the window of an app typed in a tab on this window's display, while this window has the focus.
@@ -92,5 +93,10 @@ class MainActivity : ComponentActivity() {
 
         /** Opens the Manage containers page, where each container's updates are. */
         const val EXTRA_SHOW_MANAGE = "org.lineageos.pcterminal.extra.SHOW_MANAGE"
+
+        /** Opens the Install page, to add a distribution for Google Antigravity. */
+        const val EXTRA_SHOW_INSTALL = "org.lineageos.pcterminal.extra.SHOW_INSTALL"
+
+        private val REQUESTED_PAGES = mapOf(EXTRA_SHOW_MANAGE to Page.MANAGE, EXTRA_SHOW_INSTALL to Page.INSTALL)
     }
 }

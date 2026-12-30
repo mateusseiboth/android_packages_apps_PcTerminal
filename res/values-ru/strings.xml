@@ -180,4 +180,7 @@
     <string name="setting_antigravity_hint">Выберите контейнер, который использует Google Antigravity.</string>
     <string name="setting_antigravity_off">Выкл</string>
     <string name="setting_antigravity_no_containers">Установите дистрибутив, чтобы использовать его с Antigravity.</string>
+    <string name="antigravity_setup_title">Выберите контейнер для Antigravity</string>
+    <string name="antigravity_starting">Запуск Linux для Antigravity…</string>
+    <string name="antigravity_start_failed">Linux не запустился. Откройте Терминал и проверьте контейнер.</string>
 </resources>
