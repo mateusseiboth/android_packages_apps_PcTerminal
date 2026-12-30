@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import org.lineageos.pcterminal.core.flatpak.Flathub
 import org.lineageos.pcterminal.core.flatpak.StoreDetails
 import org.lineageos.pcterminal.core.flatpak.StoreList
@@ -13,7 +14,7 @@ import org.lineageos.pcterminal.core.flatpak.StoreSize
 /** One request to Flathub: a GET, or a POST of [body]. */
 data class FlathubRequest(val url: String, val body: String? = null)
 
-/** What the Discover tab shows: one of Flathub's lists, a category, or a search. */
+/** A whole list of Explore (or a shelf of its home): one of Flathub's lists, a category, or a search. */
 sealed interface FeedSource {
     fun buildRequest(page: Int, locale: String): FlathubRequest
 
@@ -42,6 +43,12 @@ object FlathubClient {
         Flathub.parseDetails(get(Flathub.buildDetailsUrl(appId, locale()))) ?: throw IOException("not an app")
 
     fun fetchSize(appId: String): StoreSize? = runCatching { Flathub.parseSize(get(Flathub.buildSizeUrl(appId))) }.getOrNull()
+
+    private val firstScreenshots = ConcurrentHashMap<String, String>()
+
+    /** An app's first screenshot, for the featured carousel; kept while the store runs. Null when it has none. */
+    fun fetchFirstScreenshot(appId: String): String? = firstScreenshots[appId]
+        ?: runCatching { fetchDetails(appId).screenshots.firstOrNull() }.getOrNull()?.also { firstScreenshots[appId] = it }
 
     /** Flathub names translations as glibc does: pt_BR. */
     private fun locale(): String = Locale.getDefault().let { listOf(it.language, it.country).filter(String::isNotEmpty).joinToString("_") }

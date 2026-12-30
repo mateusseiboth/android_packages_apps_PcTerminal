@@ -11,8 +11,9 @@ import org.lineageos.pcterminal.TerminalDisplay
 import org.lineageos.pcterminal.ui.PcTerminalTheme
 
 /**
- * "Linux apps" (README, "App store"): Flathub's apps, installed with flatpak in one of the person's containers. A
- * launcher entry of its own in the Terminal's package, which pc-containerd trusts (android.uid.system).
+ * "Linux apps" (README, "App store"): Flathub's apps and the container distro's, installed with flatpak or the
+ * distro's package manager in one of the person's containers. A launcher entry of its own in the Terminal's package,
+ * which pc-containerd trusts (android.uid.system).
  */
 class StoreActivity : ComponentActivity() {
     private val viewModel by lazy { ViewModelProvider(this)[StoreViewModel::class.java] }
@@ -60,12 +61,15 @@ class StoreActivity : ComponentActivity() {
     }
 
     private fun showRequested(intent: Intent) {
-        val tab = intent.getStringExtra(EXTRA_TAB)?.let { name -> StoreTab.entries.firstOrNull { it.name == name } } ?: return
+        val tab = intent.getStringExtra(EXTRA_TAB)?.let { name -> StoreTab.entries.firstOrNull { it.name == name } ?: OLD_TABS[name] } ?: return
         viewModel.showFromNotification(intent.getStringExtra(EXTRA_CONTAINER), tab)
     }
 
     companion object {
         const val EXTRA_TAB = "org.lineageos.pcterminal.extra.STORE_TAB"
         const val EXTRA_CONTAINER = "org.lineageos.pcterminal.extra.STORE_CONTAINER"
+
+        /** Notifications posted before the Updates tab joined the Installed page. */
+        private val OLD_TABS = mapOf("UPDATES" to StoreTab.INSTALLED)
     }
 }
