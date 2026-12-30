@@ -245,7 +245,10 @@ Host trials (`--rootless`) map only container root, so they start no session.
   `system.d` files allow; the distro's `system-services` start on demand, as `flatpak-system-helper` and
   `polkitd` do). A person's `flatpak install` goes to their own
   installation, which `FLATPAK_USER_DIR` (default `exec` environment) puts at `/var/lib/flatpak-user`, in the
-  container, owned by its user, rather than among their files in their home. The daemon adds Flathub to it
+  container, owned by its user, rather than among their files in their home. Root's environment has no
+  `FLATPAK_USER_DIR` (root's flatpak keeps its own user installation in `/root`), and every start gives back to the
+  user whatever under `/var/lib/flatpak-user` someone else owns, links themselves and not their targets: files a
+  flatpak run as root left there made every `flatpak --user` fail with "Permission denied" (#735). The daemon adds Flathub to the user's installation
   (`flatpak remote-add --user`, once, as the user, when the network is there), so `flatpak install flathub <app>`
   and `flatpak run <app>` work with no sudo, as on a desktop distro: flatpak finds the remote only in the user's
   installation and installs there. The system installation goes through `flatpak-system-helper`, which asks

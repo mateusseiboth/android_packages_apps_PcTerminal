@@ -201,7 +201,7 @@ Default environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sb
 `C.UTF-8`), `TERM=xterm-256color` (with `pty`), `XDG_RUNTIME_DIR=/run/user/<uid>`,
 `WAYLAND_DISPLAY=/run/pc-wayland/wayland-0`, `XDG_SESSION_TYPE=wayland`, `QT_QPA_PLATFORM=wayland;xcb`,
 `DISPLAY=:0`, `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`,
-`PULSE_SERVER=unix:/run/user/<uid>/pulse/native`, `container=pc-containerd`, `FLATPAK_USER_DIR=/var/lib/flatpak-user`,
+`PULSE_SERVER=unix:/run/user/<uid>/pulse/native`, `container=pc-containerd`, `FLATPAK_USER_DIR=/var/lib/flatpak-user` (the user only: root keeps its own),
 `BROWSER=/run/pc-x11/bin/xdg-open` (links and files to Android, see the README's Session),
 `PC_STORAGE=/home/<user>` (where Android's files are: `/mnt/android` in a container with an own home, see the README's Own home),
 `XDG_CURRENT_DESKTOP=CapivaOS`,

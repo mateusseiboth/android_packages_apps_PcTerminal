@@ -217,7 +217,9 @@ static void prepare_display(const struct container_files *f)
 
 /* The system bus's socket folder (session.c), and where Flatpak installs the user's apps
  * (FLATPAK_USER_DIR, runtime.c): in the container, with the rest of its programs, rather than among the
- * person's files in their home. */
+ * person's files in their home. All of it the user's: parts left to root by a flatpak run as root (before root
+ * lost FLATPAK_USER_DIR) failed every `flatpak --user` with "Permission denied" (#735). Only what someone else
+ * owns is changed, so a start where all is right only reads the folders. */
 static void make_service_dirs(const struct container_files *f)
 {
 	char path[PATH_MAX];
@@ -226,7 +228,7 @@ static void make_service_dirs(const struct container_files *f)
 	chmod(path, 0755);
 	build_path(f, "var/lib/flatpak-user", path, sizeof path);
 	make_dirs(path, 0755);
-	if (chown(path, CONTAINER_USER_ID, CONTAINER_USER_ID))
+	if (chown_tree_at(AT_FDCWD, path, CONTAINER_USER_ID, CONTAINER_USER_ID) < 0)
 		return; /* host trials map only uid 0 */
 }
 
