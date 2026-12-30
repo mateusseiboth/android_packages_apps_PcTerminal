@@ -20,38 +20,68 @@ data class TaskOutput(val status: Int?, val output: String) {
 }
 
 /**
+ * A running script's terminal: [interrupt] types Ctrl+C on it, as in a Terminal tab, so the tool stops the way it does
+ * for a person (the script then ends without its exit mark). Safe from any thread; a no-op once the script ended.
+ */
+class TaskControl internal constructor(private val pty: FileDescriptor) {
+    private var isOpen = true
+
+    @Synchronized
+    fun interrupt() {
+        if (isOpen) runCatching { Os.write(pty, byteArrayOf(CTRL_C), 0, 1) }
+    }
+
+    @Synchronized
+    internal fun close() {
+        isOpen = false
+        runCatching { Os.close(pty) }
+    }
+
+    private companion object {
+        const val CTRL_C: Byte = 3
+    }
+}
+
+/**
  * Runs the store's scripts in a container through pc-containerd: `start` with the current network first (as
  * PcWayland's LaunchActivity does: the container may be stopped or on an older network), then `exec` on a pty as
  * the task says, and reads the pty until the command ends. Blocks: call it off the main thread.
  */
 class FlatpakRunner(private val context: Context) {
-    /** [onOutput] gets the end of the output after every read. */
-    fun run(container: String, task: FlatpakTask, onOutput: (String) -> Unit = {}): DaemonResult<TaskOutput> {
+    /** [onOutput] gets the end of the output after every read; [onStarted] the running script's [TaskControl]. */
+    fun run(
+        container: String,
+        task: FlatpakTask,
+        onStarted: (TaskControl) -> Unit = {},
+        onOutput: (String) -> Unit = {},
+    ): DaemonResult<TaskOutput> {
         val opened = DaemonConnection.withClient { client ->
             val started = client.start(container, findDnsServers(context), findVpnNetwork(context))
             if (started is DaemonResult.Failed) return@withClient DaemonResult.Failed<Shell<FileDescriptor>>(started.error)
             client.openShell(container, ROWS, COLS, asRoot = task.isRoot, argv = FlatpakScripts.argvOf(task.script))
         }
         val shell = (opened as? DaemonResult.Ok)?.value ?: return DaemonResult.Failed((opened as DaemonResult.Failed).error)
-        val output = readAll(shell, onOutput)
+        val control = TaskControl(shell.pty)
+        onStarted(control)
+        val output = readAll(shell, control, onOutput)
         return DaemonResult.Ok(TaskOutput(FlatpakScripts.findExitStatus(output), FlatpakScripts.stripMark(output)))
     }
 
-    private fun readAll(shell: Shell<FileDescriptor>, onOutput: (String) -> Unit): String {
+    // The stream is not closed by `use`: the control owns the fd, so an interrupt never writes to a closed (or reused) one.
+    private fun readAll(shell: Shell<FileDescriptor>, control: TaskControl, onOutput: (String) -> Unit): String {
         val output = StringBuilder()
         val buffer = ByteArray(BUFFER)
         try {
-            FileInputStream(shell.pty).use { input ->
-                while (true) {
-                    val n = readSome(input, buffer)
-                    if (n < 0) break
-                    output.append(String(buffer, 0, n, Charsets.UTF_8))
-                    if (output.length > MAX_OUTPUT) output.delete(0, output.length - MAX_OUTPUT)
-                    onOutput(output.substring(maxOf(0, output.length - TAIL)))
-                }
+            val input = FileInputStream(shell.pty)
+            while (true) {
+                val n = readSome(input, buffer)
+                if (n < 0) break
+                output.append(String(buffer, 0, n, Charsets.UTF_8))
+                if (output.length > MAX_OUTPUT) output.delete(0, output.length - MAX_OUTPUT)
+                onOutput(output.substring(maxOf(0, output.length - TAIL)))
             }
         } finally {
-            runCatching { Os.close(shell.pty) }
+            control.close()
         }
         return output.toString()
     }

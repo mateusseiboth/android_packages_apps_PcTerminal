@@ -41,7 +41,7 @@ class StorePrefs(context: Context) {
 /**
  * The daily look for Flatpak updates (README, "App store"): a JobScheduler job, only with a network, that asks
  * flatpak in every RUNNING container (a check never starts one) and posts one notification when some app has an
- * update; tapping it opens the store's Updates tab. Ids 52901 to 52909 are the store's (job and notification).
+ * update; tapping it opens the store's Installed page, updates on top. Ids 52901 to 52909 are the store's (job and notification).
  */
 object UpdateCheck {
     const val JOB_ID = 52901
@@ -79,7 +79,7 @@ object UpdateCheck {
             NotificationChannel(CHANNEL, context.getString(R.string.store_updates_channel), NotificationManager.IMPORTANCE_LOW),
         )
         val open = Intent(context, StoreActivity::class.java)
-            .putExtra(StoreActivity.EXTRA_TAB, StoreTab.UPDATES.name)
+            .putExtra(StoreActivity.EXTRA_TAB, StoreTab.INSTALLED.name)
             .putExtra(StoreActivity.EXTRA_CONTAINER, updates.keys.first())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val notification = Notification.Builder(context, CHANNEL)

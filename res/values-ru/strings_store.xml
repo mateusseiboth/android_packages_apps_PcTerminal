@@ -2,17 +2,13 @@
 <!-- The app store (StoreActivity, README "App store"). Kept apart from strings.xml. -->
 <resources>
     <string name="store_app_name">Магазин приложений Linux</string>
-    <string name="store_search_hint">Поиск приложений</string>
+    <string name="store_search_hint">Поиск приложений и пакетов</string>
     <string name="store_search_clear">Очистить поиск</string>
     <string name="store_container">Контейнер: %1$s</string>
-    <string name="store_tab_discover">Обзор</string>
     <string name="store_tab_installed">Установленные</string>
-    <string name="store_tab_updates">Обновления</string>
-    <string name="store_tab_with_count">%1$s (%2$d)</string>
     <string name="store_list_popular">Популярные</string>
     <string name="store_list_trending">В тренде</string>
     <string name="store_list_new">Новые</string>
-    <string name="store_list_updated">Недавно обновлённые</string>
     <string name="store_category_audiovideo">Аудио и видео</string>
     <string name="store_category_development">Разработка</string>
     <string name="store_category_education">Образование</string>
@@ -33,10 +29,6 @@
     <string name="store_cancel">Отмена</string>
     <string name="store_details_failed">Не удалось загрузить приложение. Проверьте подключение и повторите.</string>
     <string name="store_homepage">Сайт</string>
-    <string name="store_fact_version">Версия %1$s</string>
-    <string name="store_fact_license">Лицензия %1$s</string>
-    <string name="store_fact_download">Загрузка %1$s</string>
-    <string name="store_fact_installed">%1$s на диске</string>
     <string name="store_action_install">Установить</string>
     <string name="store_action_open">Открыть</string>
     <string name="store_action_update">Обновить</string>
@@ -83,10 +75,73 @@
     <string name="store_updating">Обновление…</string>
     <string name="store_removing">Удаление…</string>
     <string name="store_opening">Открытие…</string>
+    <string name="store_tab_explore">Обзор</string>
+    <string name="store_search_installed_hint">Поиск установленных приложений</string>
+    <string name="store_source_all">Все источники</string>
+    <string name="store_source_flathub">Flathub</string>
+    <string name="store_source">Источник</string>
+    <string name="store_source_flathub_note">Работает в песочнице</string>
+    <string name="store_source_distro_note">Использует системные библиотеки</string>
+    <string name="store_source_looking">Поиск в %1$s…</string>
+    <string name="store_featured">Рекомендуем</string>
+    <string name="store_see_details">Подробнее</string>
+    <string name="store_see_all">Все</string>
+    <string name="store_show_more">Показать ещё</string>
+    <string name="store_categories">Категории</string>
+    <string name="store_list_new_updated">Новые и обновлённые</string>
+    <string name="store_distro_hint">Ищите приложения из %1$s через поиск.</string>
+    <string name="store_results_for">Результаты для %1$s</string>
+    <string name="store_from_source">Из %1$s</string>
+    <string name="store_from_source_count">Из %1$s · %2$d</string>
+    <string name="store_container_named">контейнер %1$s</string>
+    <string name="store_distro_search_failed">Не удалось выполнить поиск пакетов. Попробуйте ещё раз.</string>
+    <string name="store_more">Другие действия</string>
+    <string name="store_percent">%1$d%%</string>
+    <string name="store_stop">Остановить</string>
+    <string name="store_task_cancelled">Остановлено. %1$s не изменено.</string>
+    <string name="store_system_packages">Системные пакеты %1$s</string>
+    <string name="store_system_update_running">Обновление пакетов %1$s…</string>
+    <string name="store_system_update_done">Пакеты %1$s обновлены.</string>
+    <string name="store_about">О приложении</string>
+    <string name="store_fact_download_size">Размер загрузки</string>
+    <string name="store_fact_on_disk">На диске</string>
+    <string name="store_fact_verified">Разработчиком</string>
+    <string name="store_fact_license_label">Лицензия</string>
+    <string name="store_fact_version_label">Версия</string>
+    <string name="store_fact_developer">Разработчик</string>
+    <string name="store_fact_app_id">ID приложения</string>
+    <string name="store_fact_package">Пакет</string>
+    <string name="store_fact_installs_to">Куда</string>
+    <string name="store_installs_to_user">%1$s, только вы</string>
+    <string name="store_installs_to_all">%1$s, все</string>
     <plurals name="store_updates_title">
         <item quantity="one">Обновление для %1$d приложения</item>
         <item quantity="few">Обновления для %1$d приложений</item>
         <item quantity="many">Обновления для %1$d приложений</item>
         <item quantity="other">Обновления для %1$d приложения</item>
+    </plurals>
+    <plurals name="store_updates_count">
+        <item quantity="one">%1$d обновление</item>
+        <item quantity="few">%1$d обновления</item>
+        <item quantity="many">%1$d обновлений</item>
+        <item quantity="other">%1$d обновления</item>
+    </plurals>
+    <plurals name="store_updates_from_flathub">
+        <item quantity="one">%1$d из Flathub</item>
+        <item quantity="few">%1$d из Flathub</item>
+        <item quantity="many">%1$d из Flathub</item>
+        <item quantity="other">%1$d из Flathub</item>
+    </plurals>
+    <plurals name="store_packages">
+        <item quantity="one">%1$d пакет</item>
+        <item quantity="few">%1$d пакета</item>
+        <item quantity="many">%1$d пакетов</item>
+        <item quantity="other">%1$d пакета</item>
+    </plurals>
+    <plurals name="store_packages_from">
+        <item quantity="one">%1$d пакет из %2$s</item>
+        <item quantity="few">%1$d пакета из %2$s</item>
+        <item quantity="many">%1$d пакетов из %2$s</item>
+        <item quantity="other">%1$d пакета из %2$s</item>
     </plurals>
 </resources>

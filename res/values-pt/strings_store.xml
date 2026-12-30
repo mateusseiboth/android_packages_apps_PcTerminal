@@ -2,17 +2,13 @@
 <!-- The app store (StoreActivity, README "App store"). Kept apart from strings.xml. -->
 <resources>
     <string name="store_app_name">Loja de apps Linux</string>
-    <string name="store_search_hint">Buscar apps</string>
+    <string name="store_search_hint">Buscar apps e pacotes</string>
     <string name="store_search_clear">Limpar busca</string>
     <string name="store_container">Contêiner: %1$s</string>
-    <string name="store_tab_discover">Explorar</string>
     <string name="store_tab_installed">Instalados</string>
-    <string name="store_tab_updates">Atualizações</string>
-    <string name="store_tab_with_count">%1$s (%2$d)</string>
     <string name="store_list_popular">Populares</string>
     <string name="store_list_trending">Em alta</string>
     <string name="store_list_new">Novos</string>
-    <string name="store_list_updated">Atualizados</string>
     <string name="store_category_audiovideo">Áudio e vídeo</string>
     <string name="store_category_development">Desenvolvimento</string>
     <string name="store_category_education">Educação</string>
@@ -33,10 +29,6 @@
     <string name="store_cancel">Cancelar</string>
     <string name="store_details_failed">Não foi possível carregar este app. Confira a conexão e tente de novo.</string>
     <string name="store_homepage">Site</string>
-    <string name="store_fact_version">Versão %1$s</string>
-    <string name="store_fact_license">Licença %1$s</string>
-    <string name="store_fact_download">Download de %1$s</string>
-    <string name="store_fact_installed">%1$s no disco</string>
     <string name="store_action_install">Instalar</string>
     <string name="store_action_open">Abrir</string>
     <string name="store_action_update">Atualizar</string>
@@ -83,8 +75,63 @@
     <string name="store_updating">Atualizando…</string>
     <string name="store_removing">Removendo…</string>
     <string name="store_opening">Abrindo…</string>
+    <string name="store_tab_explore">Explorar</string>
+    <string name="store_search_installed_hint">Buscar apps instalados</string>
+    <string name="store_source_all">Todas as fontes</string>
+    <string name="store_source_flathub">Flathub</string>
+    <string name="store_source">Origem</string>
+    <string name="store_source_flathub_note">Roda isolado do sistema</string>
+    <string name="store_source_distro_note">Usa as bibliotecas do sistema</string>
+    <string name="store_source_looking">Procurando em %1$s…</string>
+    <string name="store_featured">Destaque</string>
+    <string name="store_see_details">Ver detalhes</string>
+    <string name="store_see_all">Ver tudo</string>
+    <string name="store_show_more">Mostrar mais</string>
+    <string name="store_categories">Categorias</string>
+    <string name="store_list_new_updated">Novos e atualizados</string>
+    <string name="store_distro_hint">Busque para encontrar apps de %1$s.</string>
+    <string name="store_results_for">Resultados para %1$s</string>
+    <string name="store_from_source">De %1$s</string>
+    <string name="store_from_source_count">De %1$s · %2$d</string>
+    <string name="store_container_named">contêiner %1$s</string>
+    <string name="store_distro_search_failed">Não foi possível buscar os pacotes. Tente de novo.</string>
+    <string name="store_more">Mais opções</string>
+    <string name="store_percent">%1$d%%</string>
+    <string name="store_stop">Parar</string>
+    <string name="store_task_cancelled">Parado. %1$s não foi alterado.</string>
+    <string name="store_system_packages">Pacotes do sistema %1$s</string>
+    <string name="store_system_update_running">Atualizando os pacotes de %1$s…</string>
+    <string name="store_system_update_done">Os pacotes de %1$s estão atualizados.</string>
+    <string name="store_about">Sobre</string>
+    <string name="store_fact_download_size">Tamanho do download</string>
+    <string name="store_fact_on_disk">No disco</string>
+    <string name="store_fact_verified">Pelo desenvolvedor</string>
+    <string name="store_fact_license_label">Licença</string>
+    <string name="store_fact_version_label">Versão</string>
+    <string name="store_fact_developer">Desenvolvedor</string>
+    <string name="store_fact_app_id">ID do app</string>
+    <string name="store_fact_package">Pacote</string>
+    <string name="store_fact_installs_to">Instala em</string>
+    <string name="store_installs_to_user">%1$s, só você</string>
+    <string name="store_installs_to_all">%1$s, todos</string>
     <plurals name="store_updates_title">
         <item quantity="one">%1$d app tem atualização</item>
         <item quantity="other">%1$d apps têm atualização</item>
+    </plurals>
+    <plurals name="store_updates_count">
+        <item quantity="one">%1$d atualização</item>
+        <item quantity="other">%1$d atualizações</item>
+    </plurals>
+    <plurals name="store_updates_from_flathub">
+        <item quantity="one">%1$d do Flathub</item>
+        <item quantity="other">%1$d do Flathub</item>
+    </plurals>
+    <plurals name="store_packages">
+        <item quantity="one">%1$d pacote</item>
+        <item quantity="other">%1$d pacotes</item>
+    </plurals>
+    <plurals name="store_packages_from">
+        <item quantity="one">%1$d pacote de %2$s</item>
+        <item quantity="other">%1$d pacotes de %2$s</item>
     </plurals>
 </resources>

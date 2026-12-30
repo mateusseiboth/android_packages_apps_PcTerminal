@@ -2,17 +2,13 @@
 <!-- The app store (StoreActivity, README "App store"). Kept apart from strings.xml. -->
 <resources>
     <string name="store_app_name">Linux 应用商店</string>
-    <string name="store_search_hint">搜索应用</string>
+    <string name="store_search_hint">搜索应用和软件包</string>
     <string name="store_search_clear">清除搜索</string>
     <string name="store_container">容器：%1$s</string>
-    <string name="store_tab_discover">发现</string>
     <string name="store_tab_installed">已安装</string>
-    <string name="store_tab_updates">更新</string>
-    <string name="store_tab_with_count">%1$s (%2$d)</string>
     <string name="store_list_popular">热门</string>
     <string name="store_list_trending">趋势</string>
     <string name="store_list_new">新上架</string>
-    <string name="store_list_updated">最近更新</string>
     <string name="store_category_audiovideo">影音</string>
     <string name="store_category_development">开发</string>
     <string name="store_category_education">教育</string>
@@ -33,10 +29,6 @@
     <string name="store_cancel">取消</string>
     <string name="store_details_failed">无法加载此应用。请检查网络连接后重试。</string>
     <string name="store_homepage">网站</string>
-    <string name="store_fact_version">版本 %1$s</string>
-    <string name="store_fact_license">许可证 %1$s</string>
-    <string name="store_fact_download">下载 %1$s</string>
-    <string name="store_fact_installed">占用 %1$s</string>
     <string name="store_action_install">安装</string>
     <string name="store_action_open">打开</string>
     <string name="store_action_update">更新</string>
@@ -83,7 +75,58 @@
     <string name="store_updating">正在更新…</string>
     <string name="store_removing">正在移除…</string>
     <string name="store_opening">正在打开…</string>
+    <string name="store_tab_explore">探索</string>
+    <string name="store_search_installed_hint">搜索已安装的应用</string>
+    <string name="store_source_all">全部来源</string>
+    <string name="store_source_flathub">Flathub</string>
+    <string name="store_source">来源</string>
+    <string name="store_source_flathub_note">在沙盒中运行</string>
+    <string name="store_source_distro_note">使用系统库</string>
+    <string name="store_source_looking">正在 %1$s 中查找…</string>
+    <string name="store_featured">精选</string>
+    <string name="store_see_details">查看详情</string>
+    <string name="store_see_all">查看全部</string>
+    <string name="store_show_more">显示更多</string>
+    <string name="store_categories">分类</string>
+    <string name="store_list_new_updated">新上架和更新</string>
+    <string name="store_distro_hint">通过搜索查找来自 %1$s 的应用。</string>
+    <string name="store_results_for">%1$s 的搜索结果</string>
+    <string name="store_from_source">来自 %1$s</string>
+    <string name="store_from_source_count">来自 %1$s · %2$d</string>
+    <string name="store_container_named">%1$s 容器</string>
+    <string name="store_distro_search_failed">无法搜索软件包。请重试。</string>
+    <string name="store_more">更多选项</string>
+    <string name="store_percent">%1$d%%</string>
+    <string name="store_stop">停止</string>
+    <string name="store_task_cancelled">已停止。%1$s 未作更改。</string>
+    <string name="store_system_packages">%1$s 系统软件包</string>
+    <string name="store_system_update_running">正在更新 %1$s 的软件包…</string>
+    <string name="store_system_update_done">%1$s 的软件包已是最新。</string>
+    <string name="store_about">简介</string>
+    <string name="store_fact_download_size">下载大小</string>
+    <string name="store_fact_on_disk">占用空间</string>
+    <string name="store_fact_verified">由开发者验证</string>
+    <string name="store_fact_license_label">许可证</string>
+    <string name="store_fact_version_label">版本</string>
+    <string name="store_fact_developer">开发者</string>
+    <string name="store_fact_app_id">应用 ID</string>
+    <string name="store_fact_package">软件包</string>
+    <string name="store_fact_installs_to">安装到</string>
+    <string name="store_installs_to_user">%1$s，仅你</string>
+    <string name="store_installs_to_all">%1$s，所有人</string>
     <plurals name="store_updates_title">
         <item quantity="other">%1$d 个应用有更新</item>
+    </plurals>
+    <plurals name="store_updates_count">
+        <item quantity="other">%1$d 个更新</item>
+    </plurals>
+    <plurals name="store_updates_from_flathub">
+        <item quantity="other">%1$d 个来自 Flathub</item>
+    </plurals>
+    <plurals name="store_packages">
+        <item quantity="other">%1$d 个软件包</item>
+    </plurals>
+    <plurals name="store_packages_from">
+        <item quantity="other">%1$d 个来自 %2$s 的软件包</item>
     </plurals>
 </resources>

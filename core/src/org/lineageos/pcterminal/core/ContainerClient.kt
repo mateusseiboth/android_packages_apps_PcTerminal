@@ -163,6 +163,10 @@ class ContainerClient<F>(private val transport: Transport<F>) {
     /** Upgrades the packages and Flatpak apps of [name] in the background; [updates] shows the progress. */
     fun upgrade(name: String): DaemonResult<Unit> = request(mapOf("cmd" to "upgrade", "name" to name)) { }
 
+    /** An icon file inside [name] (a `.png`, `.svg` or `.xpm` path), opened read-only by the daemon (PROTOCOL.md, "icon"). */
+    fun icon(name: String, path: String): DaemonResult<F> =
+        request(mapOf("cmd" to "icon", "name" to name, "path" to path)) { transport.takeFd() ?: throw IOException("no icon") }
+
     /**
      * Follows the desktop files of the running containers (PROTOCOL.md, "watch_apps"): after the reply, [onChanged] gets
      * each apps_changed event (the container and why: "files", "started" or "stopped") until the daemon hangs up or this

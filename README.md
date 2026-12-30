@@ -23,8 +23,9 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   name the container and install. The app downloads `rootfs.tar.xz`, checks it against the release's
   `SHA256SUMS`, and pc-containerd extracts it. Then the container gets sound and graphics (below, "Sound and
   graphics": one more step, "Installing sound and graphics"). The shell opens when it is done.
-- **Linux App Store**: a second launcher entry to find, install, update and remove Flathub's apps in a container,
-  with optional update notifications (below, "App store").
+- **Linux App Store**: a second launcher entry to find, install, update and remove apps in a container, from
+  Flathub and from the container distro's own repositories (apt, dnf, pacman), with optional update notifications
+  (below, "App store").
 - **Manage containers**: open a terminal (as the person's account or as root), start, stop, rename (stopped
   only), install sound and graphics and delete. While the page is open it shows each running container's memory, CPU, processes and disk.
 - **Android shell** (the PC's administrators only): a shell on Android itself, as `adb shell` gives it: the
@@ -966,8 +967,69 @@ the launcher. The tab runs the command with a pty (`exec` with `argv` and `cwd`)
 ### App store
 
 **Linux App Store** ("Loja de apps Linux") is a second launcher entry of the same APK (`store/StoreActivity`, its own
-task and icon): Flathub's apps, installed with flatpak in one of the person's containers. It does nothing until it
-is opened, and its update notifications are off until the person turns them on.
+task and icon): Flathub's apps, installed with flatpak, and the apps of the container distro's repositories, installed
+with its package manager, in one of the person's containers. It does nothing until it is opened, and its update
+notifications are off until the person turns them on.
+
+- **Layout** ("Shelves", `store/StoreApp.kt`, `store/StorePages.kt`; Material 3 with the system's colors, light and
+  dark): a slim navigation rail (**Explore**; **Installed**, with a badge counting the Flathub apps with an update
+  plus one for the distro's packages) and the page on a lighter sheet. The top bar has the search (Explore searches
+  on Enter, Installed filters while typing), the source filter (**All sources**, **Flathub**, `<Distro> (<tool>)`,
+  shown when the container has a distro the store knows) and the container chip (distro mark, name and release; a
+  menu with more than one container). Under it, the setup notice (flatpak missing: "Install it"; with the distro
+  filter it hides, since the distro's packages still work).
+  - **Explore**: a featured carousel (the first 5 of Flathub's `trending`, arrows, dots, a turn every 8 s; the
+    background is the icon's main color, `RemoteImages.findAccent`; the app's first screenshot when the window is
+    wide), category tiles (Flathub's 10 categories, each with its own hue and icon) and shelves of large cards
+    (Popular, New and updated, then one per category; as many cards as fit one row, loaded when the shelf first
+    shows) with source badges and the installed or update state. **See all** and a tile open the whole list (30 per
+    page, more as it scrolls). With the distro filter, Explore shows a search hint and only the shelf apps the
+    distro has too.
+  - **Search** shows Flathub's results and, below, the distro's apps Flathub did not list (with both, Flathub's part
+    grows with Show more). A Flathub app the distro also has gets both badges.
+  - **App page**: a hero (icon, name, verified mark, developer, summary, badges) with the main action for the chosen
+    source (Install; Open and Remove; Update for Flathub) or the running task with its bar and Stop, and a
+    **Source** box listing each source with its version and download size; picking one sets what the buttons do.
+    The page opens on the source the app is installed from, else the filter's, else Flathub. Below: tiles (download
+    size, size on disk, verified, license), screenshots, About (three paragraphs, Show more) and facts (version,
+    developer, app id or package, where it installs, website).
+  - **Installed**: the updates card on top (how many and from where, Check again, Update all, one row per Flathub
+    app with "old → new" and Update, the distro's packages as one row with their count and Update, and the
+    notifications switch), then "From Flathub" (Open, a menu with Remove) and "From `<Distro> (<tool>)`" (the
+    distro's desktop apps; terminal apps have no Open).
+- **Sources.** Flathub (below) and the container's distro (`core/.../flatpak/DistroScripts.kt`, run by the same
+  runner). The distro is read from the container's `/etc/os-release` (`ID`, `ID_LIKE`) and the tools it has: apt
+  (Debian, Ubuntu and their derivatives), dnf (Fedora, RHEL and CentOS families), pacman (Arch and derivatives);
+  other distros have no second source. Every query runs with `LC_ALL=C` and inside `$( )`, so no tool sees a
+  terminal; dnf's queries run as root (its metadata is root's cache, the one the daemon's update check fills).
+  Only package names `isPackageName` accepts and query words `cleanQuery` keeps reach a script, quoted.
+
+| What | apt | dnf | pacman | As |
+| --- | --- | --- | --- | --- |
+| search | `appstreamcli search` when the container has it (apps only: `desktop-application`, `console-application`), else `apt-cache search` | the same, else `dnf search` | the same, else `pacman -Ss` | user (dnf: root) |
+| an app's page | `apt-cache show --no-all-versions`, `dpkg-query -W` | `dnf repoquery --qf` (version, sizes, url, summary; dnf 5 and 4 tag names), `rpm -q` | `pacman -Si`, `pacman -Q` | user (dnf: root) |
+| installed apps | the owner of each `/usr/share/applications/*.desktop` (not `NoDisplay`/`Hidden`): `dpkg-query -S` | `rpm -qf` | `pacman -Qo` | user |
+| install | `apt-get install -y -o APT::Status-Fd=1`, after `apt-get update` when it fails | `dnf -y install` | `pacman -S --needed`, `-Syu` when it fails (no partial upgrades) | root |
+| remove | `apt-get remove --autoremove -y` | `dnf -y remove` | `pacman -Rns` | root |
+| open | the entry's `Exec` (field codes removed) with `nohup setsid`, as for flatpak | | | user |
+
+  Without AppStream data the plain search leaves out libraries, headers, bindings, translations and data packages
+  (`lib*`, `*-dev`, `python3-*`, `*-data`...). AppStream data comes with the distro's `appstream` package (apt fetches
+  it with `apt update`), Fedora's `appstream-data` and Arch's `archlinux-appstream-data`; `appstreamcli get` also
+  tells which of the shelves' Flathub apps the distro has (its component id, or `<id>.desktop`), 12 per shelf, one
+  lookup at a time. An installed app's icon is the PNG its entry names (hicolor 128 px or so, else `pixmaps`), read
+  through pc-containerd's `icon` (`ContainerClient.icon`, `RemoteImages.containerKey`); else Flathub's icon for a
+  reverse-DNS entry id, else a package placeholder in the distro's color.
+- **Progress and Stop.** apt reports itself (`dlstatus` while downloading, the first half of the bar; `pmstatus`
+  while dpkg works, the second); dnf and pacman draw "n/m ... p%" lines (`DistroProgress`). **Stop** types Ctrl+C on
+  the task's pty (`TaskControl.interrupt`): always for Flatpak installs and updates, and for the distro's installs
+  only until the tool starts changing the system (`pmstatus`, "Running transaction", ":: Processing package
+  changes"). Removals, opening and the system upgrade have no Stop.
+- **The distro's updates** are the daemon's (above, "Updates"): Installed shows the last check's package count
+  (`updates`), and asks for a new check when there was none or it is older than a day, and with Check again. Update
+  on the packages row, and Update all while packages wait, run `upgrade` (packages and both Flatpak installations),
+  after any running check, and follow `updates` every 2 s until the result written after the request arrives; Update
+  all with no packages waiting is Flatpak's own update, as before.
 
 - **Catalog**: Flathub's web API (`https://flathub.org/api/v2`, no key; `core/.../flatpak/Flathub.kt` builds the
   URLs and parses the replies, `store/FlathubClient` does the HTTP): the lists `collection/popular`, `trending`,
@@ -977,10 +1039,10 @@ is opened, and its update notifications are off until the person turns them on.
   version, the verified mark) and `summary/<id>` for the download and installed sizes. Icons and screenshots come
   from `dl.flathub.org` (`store/RemoteImages`, an in-memory cache). Only reverse-DNS ids (`Flathub.isAppId`) reach a
   URL or a command.
-- **Container**: the one picked last (`store` shared preferences, a picker on top with more than one). The store
+- **Container**: the one picked last (`store` shared preferences, the chip's menu with more than one). The store
   first checks for flatpak; without it, "Install it" runs the distribution's package manager as root (the
   distributions of `basepkgs.c`: apt, dnf, pacman with `-Syu`, apk, zypper, xbps), then adds Flathub for the user.
-- **Commands** (`core/.../flatpak/FlatpakScripts.kt`), run by `store/FlatpakRunner`: `start` with the current
+- **Flatpak commands** (`core/.../flatpak/FlatpakScripts.kt`), run by `store/FlatpakRunner`: `start` with the current
   network (as PcWayland's `LaunchActivity`), then `exec` with a pty (`ContainerClient.openShell` with `argv`, as the
   container's user, or as root for the system installation), reading the pty until EIO. `exec` reports no exit
   status, so each script runs as `/bin/sh -c "( <script> ); echo __PCSTORE_EXIT=$?"` and `findExitStatus` reads
@@ -996,15 +1058,15 @@ is opened, and its update notifications are off until the person turns them on.
 | installed | `flatpak list --app --columns=application,name,version,branch,installation,origin` in `$( )` (no terminal, so tab-separated rows) | user |
 | updates | `flatpak --user\|--system remote-ls --updates --app --columns=application,version`, under `@@user` and `@@system` lines | user |
 
-  Install and update progress is read from flatpak's own terminal output (`FlatpakProgress`: the last
+  Flatpak's install and update progress is read from its own terminal output (`FlatpakProgress`: the last
   "n/m ... p%" line, color codes and carriage returns removed). The window reports its display to PcWayland while
   focused (`TerminalDisplay`), so an app opened from here opens next to it. New apps reach the launcher by
   PcWayland's app watch (`apps` every 5 s while the container runs): nothing to refresh by hand.
-- **Update notifications** (`store/UpdateCheck.kt`): the switch on the Updates tab (off by default) schedules a
+- **Update notifications** (`store/UpdateCheck.kt`): the switch on the Installed page (off by default) schedules a
   periodic JobScheduler job, once a day with any network, persisted across reboots; off cancels it. The job runs the
   `updates` script in every **running** container (it never starts one) and posts one notification on the channel
-  `store_updates` ("Linux app updates"); tapping it opens the Updates tab of that container
-  (`StoreActivity.EXTRA_TAB`, `EXTRA_CONTAINER`).
+  `store_updates` ("Linux app updates"); tapping it opens the Installed page of that container, updates on top
+  (`StoreActivity.EXTRA_TAB`, `EXTRA_CONTAINER`; the `UPDATES` of older notifications opens it too).
 - **Ids.** The store owns the job id and notification id 52901 and keeps 52901 to 52909. The distro's package updates
   (below, "Linux updates") use 52910 and up and the channel `linux_updates`, so the person can turn each off on its
   own.
