@@ -15,17 +15,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -51,8 +56,10 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +77,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.lineageos.pcterminal.MainActivity
 import org.lineageos.pcterminal.R
+import org.lineageos.pcterminal.TerminalClipboard
 import org.lineageos.pcterminal.core.Container
 
 /**
@@ -88,12 +97,23 @@ import org.lineageos.pcterminal.core.Container
 fun StoreWindow(viewModel: StoreViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    var details by remember { mutableStateOf<String?>(null) }
     val message = ui.message?.let { stringResource(it.text, it.name) }
+    val detailsLabel = stringResource(R.string.store_details)
     LaunchedEffect(ui.message) {
+        val shown = ui.message ?: return@LaunchedEffect
         if (message == null) return@LaunchedEffect
-        snackbar.showSnackbar(message)
+        val hasDetails = shown.details != null
+        val result = snackbar.showSnackbar(
+            message,
+            actionLabel = detailsLabel.takeIf { hasDetails },
+            withDismissAction = hasDetails,
+            duration = SnackbarDuration.Long.takeIf { hasDetails } ?: SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) details = shown.details
         viewModel.onMessageShown()
     }
+    details?.let { DetailsDialog(it) { details = null } }
     BackHandler(enabled = isBackShown(ui)) { goBack(ui, viewModel) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -113,6 +133,23 @@ fun StoreWindow(viewModel: StoreViewModel) {
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
     }
+}
+
+/** What a failed task printed, to read, select or copy into a report. */
+@Composable
+private fun DetailsDialog(text: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.store_details_title)) },
+        text = {
+            SelectionContainer(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_ok)) } },
+        dismissButton = { TextButton(onClick = { TerminalClipboard(context).copy(text) }) { Text(stringResource(R.string.menu_copy)) } },
+    )
 }
 
 private fun isBackShown(ui: StoreUi): Boolean = ui.details != null || (ui.tab == StoreTab.DISCOVER && ui.browse != null)

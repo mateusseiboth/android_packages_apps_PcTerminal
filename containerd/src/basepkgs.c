@@ -15,6 +15,7 @@ struct base_profile {
 	const char *count_updates;
 	const char *upgrade;
 	const char *ssh;      /* OpenSSH server package, installed only on demand for Antigravity */
+	const char *is_installed; /* shell test of the package named $p, true when it is installed: only the rest go in */
 };
 
 #define STRINGIFY(x) #x
@@ -59,7 +60,7 @@ struct base_profile {
 static const struct base_profile APT = {
 	"export DEBIAN_FRONTEND=noninteractive",
 	"apt-get update",
-	"apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold",
+	"apt-get install -y --no-install-recommends --no-remove -o Dpkg::Options::=--force-confold",
 	"pipewire pipewire-pulse wireplumber",
 	"libpipewire-0.3-modules libspa-0.2-modules pipewire-alsa libpulse0 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 "
 	"libgl1 libegl1 libgles2 libgbm1 libwayland-egl1 mesa-vulkan-drivers mesa-va-drivers intel-media-va-driver i965-va-driver vainfo "
@@ -67,6 +68,7 @@ static const struct base_profile APT = {
 	"apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep -c '^Inst '",
 	"apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade",
 	"openssh-server",
+	"dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q 'ok installed'",
 };
 
 static const struct base_profile DNF = {
@@ -80,6 +82,7 @@ static const struct base_profile DNF = {
 	"dnf -q -C list --upgrades 2>/dev/null | grep -cE '^[^ ]+\\.[^ ]+ +[^ ]+ +[^ ]+$'",
 	"dnf -y upgrade",
 	"openssh-server",
+	"rpm -q --whatprovides $p >/dev/null 2>&1",
 };
 
 /*
@@ -99,6 +102,7 @@ static const struct base_profile PACMAN = {
 	"if command -v checkupdates >/dev/null; then checkupdates | grep -c .; else echo -1; fi",
 	"pacman -Syu --noconfirm",
 	"openssh",
+	"pacman -T $p >/dev/null 2>&1",
 };
 
 static const struct base_profile APK = {
@@ -112,6 +116,7 @@ static const struct base_profile APK = {
 	"apk version -l '<' 2>/dev/null | tail -n +2 | grep -c .",
 	"apk upgrade",
 	"openssh-server",
+	"apk info -e $p >/dev/null 2>&1",
 };
 
 static const struct base_profile ZYPPER = {
@@ -125,6 +130,7 @@ static const struct base_profile ZYPPER = {
 	"zypper -nq list-updates 2>/dev/null | grep -c '^v '",
 	"zypper -n update",
 	"openssh-server",
+	"rpm -q --whatprovides $p >/dev/null 2>&1",
 };
 
 /* Void is not checked against its repository: the sound packages are the ones its handbook names. */
@@ -138,6 +144,7 @@ static const struct base_profile XBPS = {
 	"xbps-install -un 2>/dev/null | grep -c .",
 	"xbps-install -yu xbps && xbps-install -yu",
 	"openssh",
+	"xbps-query $p >/dev/null 2>&1",
 };
 
 /* ---- the distributions ---------------------------------------------------------------------- */
@@ -198,10 +205,35 @@ static const char *const LOCKS[] = {
 	"  fail $1\n"                                                                                             \
 	"}\n"
 
-/* The optional packages go all together first, then one by one when the repository lacks a name (apt and dnf
- * refuse the whole transaction for one unknown package). */
+/* FNV-1a over the sound and the optional lists: any change of a name gives a new stamp. */
+int build_base_stamp(const struct base_profile *p, char *out, size_t cap)
+{
+	unsigned long long hash = 14695981039346656037ull;
+	const char *const LISTS[] = { p->core, " ", p->optional };
+	for (size_t i = 0; i < sizeof LISTS / sizeof *LISTS; i++)
+		for (const char *c = LISTS[i]; *c; c++)
+			hash = (hash ^ (unsigned char)*c) * 1099511628211ull;
+	int n = snprintf(out, cap, "%016llx", hash);
+	return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+int is_base_stamp_current(const struct base_profile *p, const char *text)
+{
+	char stamp[BASE_STAMP_MAX];
+	size_t len = strcspn(text, "\n");
+	return !build_base_stamp(p, stamp, sizeof stamp) && len == strlen(stamp) && !strncmp(text, stamp, len) &&
+	       !text[len + (text[len] == '\n')];
+}
+
+/* Only what the container lacks goes in (a container made before a list change gets the new names, #735): the
+ * package database is asked first, untraced, and nothing is refreshed when every package is there. The optional
+ * packages go all together first, then one by one when the repository lacks a name (apt and dnf refuse the whole
+ * transaction for one unknown package). */
 int build_base_script(const struct base_profile *p, int is_waited, char *out, size_t cap)
 {
+	char stamp[BASE_STAMP_MAX];
+	if (build_base_stamp(p, stamp, sizeof stamp))
+		return -1;
 	int n = snprintf(out, cap,
 			 "mkdir -p /var/log /var/lib/pc-containerd /run\n"
 			 "exec >/" BASE_LOG " 2>&1\n"
@@ -212,13 +244,21 @@ int build_base_script(const struct base_profile *p, int is_waited, char *out, si
 			 "%s"
 			 "rm -f /" BASE_DONE " /" BASE_FAILED "\n"
 			 "%s\n"
-			 "%s || fail_for " TO_STRING(BASE_FAIL_REFRESH) "\n"
-			 "%s %s || fail_for " TO_STRING(BASE_FAIL_INSTALL) "\n"
-			 "%s %s || for p in %s; do %s $p || echo \"not installed: $p\"; done\n"
+			 "missing() { m=; for p in \"$@\"; do %s || m=\"$m $p\"; done; echo $m; }\n"
+			 "{ set +x; } 2>/dev/null\n"
+			 "core=$(missing %s)\n"
+			 "optional=$(missing %s)\n"
+			 "set -x\n"
+			 ": missing: $core / $optional\n"
+			 "[ -z \"$core$optional\" ] || {\n"
+			 "  %s || fail_for " TO_STRING(BASE_FAIL_REFRESH) "\n"
+			 "  [ -z \"$core\" ] || %s $core || fail_for " TO_STRING(BASE_FAIL_INSTALL) "\n"
+			 "  [ -z \"$optional\" ] || %s $optional || for p in $optional; do %s $p || echo \"not installed: $p\"; done\n"
+			 "}\n"
 			 "rm -f /" BASE_TODO "\n"
-			 ": > /" BASE_DONE "\n",
-			 LOCKS[!!is_waited], p->prepare, p->refresh, p->install, p->core, p->install, p->optional, p->optional,
-			 p->install);
+			 "echo %s > /" BASE_DONE "\n",
+			 LOCKS[!!is_waited], p->prepare, p->is_installed, p->core, p->optional, p->refresh, p->install,
+			 p->install, p->install, stamp);
 	return n < 0 || (size_t)n >= cap ? -1 : 0;
 }
 

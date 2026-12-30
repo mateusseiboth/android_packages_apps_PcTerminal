@@ -99,6 +99,8 @@
     <string name="store_percent">%1$d%%</string>
     <string name="store_stop">停止</string>
     <string name="store_task_cancelled">已停止。%1$s 未作更改。</string>
+    <string name="store_details">详细信息</string>
+    <string name="store_details_title">出错原因</string>
     <string name="store_system_packages">%1$s 系统软件包</string>
     <string name="store_system_update_running">正在更新 %1$s 的软件包…</string>
     <string name="store_system_update_done">%1$s 的软件包已是最新。</string>

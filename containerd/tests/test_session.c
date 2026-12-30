@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "basepkgs.h"
 #include "check.h"
 #include "fakesys.h"
 #include "session.h"
@@ -46,14 +47,17 @@ static void make_bundle(const char *const *programs, int count)
 
 static const char *const BUNDLE_PROGRAMS[] = { "dbus-daemon", "xwayland-satellite", "Xwayland" };
 
-static int start(void)
+/* A container of that distribution (basepkgs.h), or of none. */
+static int start_distro(const char *distro)
 {
 	int root = open(rootfs, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	struct session_target t = { &fake_env, &fake_ops, root, cgroup_dir, INIT_PID, ID_BASE, ENVP, "/home/mateus", "debian", NULL, NULL, 0, "mateus" };
+	struct session_target t = { &fake_env, &fake_ops, root, cgroup_dir, INIT_PID, ID_BASE, ENVP, "/home/mateus", "debian", NULL, distro, 0, "mateus" };
 	int started = start_session(&t);
 	close(root);
 	return started;
 }
+
+static int start(void) { return start_distro(NULL); }
 
 static const char *read_rootfs_file(const char *rel)
 {
@@ -220,6 +224,43 @@ static void writes_readable_files_under_any_umask(void)
 	CHECK(read_mode("etc/pipewire/pipewire.conf.d/pc-android.conf") == 0644);
 }
 
+static void write_rootfs_file(const char *rel, const char *text)
+{
+	char path[512], cmd[640];
+	snprintf(cmd, sizeof cmd, "mkdir -p %s/var/lib/pc-containerd", rootfs);
+	CHECK(!system(cmd));
+	snprintf(path, sizeof path, "%s/%s", rootfs, rel);
+	fake_write(path, text);
+}
+
+static int is_base_run(const char *line)
+{
+	return !strncmp(line, "/usr/bin/sh -c ", 15) && strstr(line, BASE_LOG) != NULL;
+}
+
+/* A container made before today's list (no base-packages.done, or one without the list's stamp) gets the missing
+ * packages in the background at its start; once a run recorded the stamp it is left alone (#735). */
+static void installs_newer_base_packages_in_older_containers(void)
+{
+	static const char *const SH[] = { "sh" };
+	char stamp[BASE_STAMP_MAX + 1];
+	CHECK(!build_base_stamp(find_base_profile("debian"), stamp, BASE_STAMP_MAX));
+	make_container(SH, 1);
+	CHECK(start_distro("debian") == 1 && is_base_run(fake.exec_log[0]));
+	make_container(SH, 1);
+	write_rootfs_file(BASE_DONE, "");
+	CHECK(start_distro("debian") == 1 && is_base_run(fake.exec_log[0]));
+	make_container(SH, 1);
+	write_rootfs_file(BASE_DONE, "0123456789abcdef\n");
+	CHECK(start_distro("debian") == 1 && is_base_run(fake.exec_log[0]));
+	make_container(SH, 1);
+	strcat(stamp, "\n");
+	write_rootfs_file(BASE_DONE, stamp);
+	CHECK(start_distro("debian") == 0 && fake.execs == 0);
+	write_rootfs_file(BASE_TODO, "");
+	CHECK(start_distro("debian") == 1 && is_base_run(fake.exec_log[0]));
+}
+
 int main(void)
 {
 	fake_setup();
@@ -237,6 +278,7 @@ int main(void)
 	RUN(starts_pipewire_without_its_helpers);
 	RUN(keeps_going_when_a_piece_fails);
 	RUN(writes_readable_files_under_any_umask);
+	RUN(installs_newer_base_packages_in_older_containers);
 	fake_cleanup();
 	return CHECK_DONE();
 }

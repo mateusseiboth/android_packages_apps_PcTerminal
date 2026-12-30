@@ -247,12 +247,28 @@ static void build_base_packages(struct command *c, program_paths paths)
 	add_arg(c, "%s", script);
 }
 
-/* Done when nothing is pending, or the distribution has no packages in basepkgs.c. A container made before the
- * packages were installed at creation has no pending file: it is never changed by itself (the manager's action
- * installs them). */
+/* The first bytes of a regular file of the rootfs (its root writes them) into text; "" when there is none. */
+static void read_root_text(const struct session_target *t, const char *rel, char *text, size_t cap)
+{
+	struct stat st;
+	int fd = open_in_root(t->root_fd, rel, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0);
+	ssize_t n = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) ? read(fd, text, cap - 1) : -1;
+	if (fd >= 0)
+		close(fd);
+	text[n > 0 ? n : 0] = 0;
+}
+
+/* Done when nothing is pending and the last run recorded today's list (basepkgs.h, BASE_DONE), or the distribution
+ * has no packages in basepkgs.c. A container made before the list changed, or before the stamp existed, gets the
+ * packages it lacks once more (#735). */
 static int has_base_packages(const struct session_target *t)
 {
-	return !find_base_profile(t->distro) || !has_file(t, BASE_TODO);
+	char done[BASE_STAMP_MAX + 2];
+	const struct base_profile *profile = find_base_profile(t->distro);
+	if (!profile)
+		return 1;
+	read_root_text(t, BASE_DONE, done, sizeof done);
+	return !has_file(t, BASE_TODO) && is_base_stamp_current(profile, done);
 }
 
 static void build_satellite(struct command *c, program_paths paths)
@@ -903,13 +919,9 @@ static void wait_for_end(int pty)
 static int read_base_failure(const struct session_target *t)
 {
 	static const int CODES[] = { BASE_FAIL_REFRESH, BASE_FAIL_KEYS, BASE_FAIL_INSTALL };
-	char text[16] = "";
-	struct stat st;
-	int fd = open_in_root(t->root_fd, BASE_FAILED, O_RDONLY | O_NONBLOCK | O_NOFOLLOW, 0);
-	ssize_t n = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) ? read(fd, text, sizeof text - 1) : -1;
-	if (fd >= 0)
-		close(fd);
-	int code = n > 0 ? atoi(text) : -1;
+	char text[16];
+	read_root_text(t, BASE_FAILED, text, sizeof text);
+	int code = *text ? atoi(text) : -1;
 	for (size_t i = 0; i < sizeof CODES / sizeof *CODES; i++)
 		if (CODES[i] == code)
 			return code;
