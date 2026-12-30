@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "container_files.h"
 #include "inroot.h"
 #include "util.h"
 
@@ -348,6 +349,21 @@ static void add_line(struct script *s, const char *format, ...)
 	s->used += n > 0 ? (size_t)n : 0;
 }
 
+/* GTK 3 in a Flatpak asks the settings portal for org.gnome.* only; pc-portal answers org.freedesktop.appearance, so
+ * GTK falls back to GSettings with the runtime's schema, whose default is GNOME's lone close button (the container's
+ * schema override does not reach it). An app with dconf access (Chrome: GSETTINGS_BACKEND=dconf and the home's
+ * ~/.config/dconf) reads the person's dconf, so the layout goes there as a value. Replaced only when it is ours,
+ * GNOME's default or not set: gsettings cannot tell a value equal to the default from none. dconf's own command
+ * stands in when the container has no schema for it. */
+static void add_button_layout(struct script *w)
+{
+	add_line(w, "l=\"'%s'\"\n", BUTTON_LAYOUT);
+	add_line(w, "case \"$(gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null || "
+		    "dconf read /org/gnome/desktop/wm/preferences/button-layout 2>/dev/null)\" in\n"
+		    "\"$l\"|\"'appmenu:close'\"|\"\") gsettings set org.gnome.desktop.wm.preferences button-layout \"$l\" 2>/dev/null || "
+		    "dconf write /org/gnome/desktop/wm/preferences/button-layout \"$l\" 2>/dev/null ;;\nesac\n");
+}
+
 /* GTK 4 and libadwaita read color-scheme and accent-color, GTK 3 the theme's name (only Adwaita is swapped: a
  * theme the person chose stays), and GTK on Wayland the cursor size. Without dconf GSettings keeps nothing, and
  * the script changes nothing. The values come checked from merge_settings. */
@@ -356,10 +372,9 @@ int build_appearance_script(const struct pc_settings *s, unsigned uid, char *out
 	struct script w = { out, cap, 0 };
 	const char *accent = find_accent_name(s->accent);
 	*out = 0;
-	if (s->dark < 0 && !accent && !s->cursor_size && !s->text_scale && s->clock_24h < 0 && s->animations < 0)
-		return 0;
 	add_line(&w, "b=/run/user/%u/bus; i=0\n", uid);
 	add_line(&w, "while [ ! -S \"$b\" ] && [ \"$i\" -lt 50 ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done\n");
+	add_button_layout(&w);
 	add_line(&w, "s() { gsettings set org.gnome.desktop.interface \"$@\" 2>/dev/null; }\n");
 	if (s->dark >= 0) {
 		add_line(&w, "s color-scheme '%s'\n", s->dark ? "prefer-dark" : "default");

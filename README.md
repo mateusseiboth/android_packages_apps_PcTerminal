@@ -399,6 +399,9 @@ start (`src/settings.c`, `apply_settings` in `src/session.c`):
   `dconf-gsettings-backend`), without which GSettings keeps nothing.
 - **Pointer.** `XCURSOR_SIZE` (24 times Android's pointer scale) for later programs, and `cursor-size` in
   GSettings for GTK. The cursor theme stays the distro's.
+- **Window buttons.** The same script, run even before Android sent any setting, puts
+  `org.gnome.desktop.wm.preferences button-layout` `appmenu:minimize,maximize,close` in dconf for Flatpak apps,
+  unless the person chose another layout (see "GTK apps ... draw their own title bar").
 - **Fonts.** Android's `/system/fonts` and `/product/fonts` are bound read-only at `/run/pc-fonts/system` and
   `/run/pc-fonts/product`, and at every start, where fontconfig is installed, the daemon writes
   `/etc/fonts/conf.d/99-pc-android-fonts.conf` with those two folders: CJK, emoji and every script render on any
@@ -896,8 +899,20 @@ compositor handles minimize and maximize, so at every start (after `write_user_d
   it, at most 30 s). A schema default works with any GSettings backend (dconf, or none installed: GLib's memory
   backend), and what the person set in dconf, or with GNOME Tweaks, still wins. Debian, Ubuntu, Fedora and Arch
   install `glib-compile-schemas` with GLib, and each later schema install compiles the override in again.
-- A distro whose GLib has no `glib-compile-schemas` still has the `settings.ini` layer. Flatpak apps read their
-  settings through the settings portal and the runtime's own schemas, so they keep what their runtime gives.
+- A distro whose GLib has no `glib-compile-schemas` still has the `settings.ini` layer.
+- Flatpak apps (Google Chrome from the store) reach neither layer: inside the sandbox `XDG_CONFIG_HOME` is
+  `~/.var/app/<id>/config` and the schemas are the runtime's. GTK 3 there asks the settings portal for `org.gnome.*`
+  only; pc-portal answers `org.freedesktop.appearance`, so GTK falls back to GSettings with the runtime's default
+  (`appmenu:close`), at XSETTING priority, above any `settings.ini`. An app with dconf access reads the person's
+  dconf (Chrome's manifest: `GSETTINGS_BACKEND=dconf`, `--talk-name=ca.desrt.dconf`, `~/.config/dconf:ro`), so the
+  appearance script of "Android's settings" also writes `button-layout` there as a value, at every start and
+  settings change: with `gsettings set`, or `dconf write` when the container has no schema for it. It replaces
+  only no value, ours or GNOME's default `appmenu:close` (gsettings cannot tell a value equal to the default from
+  none), so a layout the person chose stays. It is one value for the whole container, so an app installed while
+  the container runs has it too. Still without the buttons: Flatpak apps with no dconf access (GLib's keyfile
+  backend, `~/.var/app/<id>/config/glib-2.0/settings/keyfile`) and GTK 4 Flatpak apps, which take the portal's
+  answer and, for a key it lacks, GTK's built-in `menu:close`; those need pc-portal's Settings to answer
+  `org.gnome.desktop.wm.preferences button-layout` (PcWayland).
 
 ### The app
 

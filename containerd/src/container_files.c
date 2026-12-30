@@ -335,7 +335,6 @@ void write_user_dirs(const struct container_files *f)
  *  - without the schema (and in GTK 4's development branch, whose Wayland backend reads it only through the
  *    settings portal that a container does not have) `gtk-decoration-layout` of settings.ini is what counts;
  *  - a value the person set in dconf wins over any default, and a settings.ini key they wrote is kept. */
-#define BUTTON_LAYOUT "appmenu:minimize,maximize,close"
 #define LAYOUT_KEY "gtk-decoration-layout"
 #define SCHEMAS_DIR "usr/share/glib-2.0/schemas"
 #define SCHEMA_FILE "org.gnome.desktop.wm.preferences.gschema.xml"

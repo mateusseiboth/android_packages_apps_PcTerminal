@@ -43,5 +43,6 @@ void build_lang(int root, const struct pc_settings *s, char *out, size_t cap);
 char *read_zone_data(const char *tzdata, const char *zone, size_t *len);
 
 /* The shell script (run as the container's user) that puts dark mode, the accent, the pointer size, the text scale,
- * the clock format and animations in GSettings (and animations in KDE's kdeglobals); 0 when there is nothing to set. */
+ * the clock format and animations in GSettings (and animations in KDE's kdeglobals), and the window buttons in
+ * dconf for Flatpak apps; 0 when it did not fit in cap. */
 int build_appearance_script(const struct pc_settings *s, unsigned uid, char *out, size_t cap);

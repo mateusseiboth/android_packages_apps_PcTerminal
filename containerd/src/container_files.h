@@ -8,6 +8,9 @@
  */
 #pragma once
 
+/* The window buttons GTK apps get: GNOME's button-layout syntax, which gtk-decoration-layout also takes. */
+#define BUTTON_LAYOUT "appmenu:minimize,maximize,close"
+
 struct container_files {
 	const char *root;   /* "" inside the container */
 	const char *name;   /* host name */
@@ -28,5 +31,5 @@ void seed_home(const struct container_files *f);
 
 /* GTK apps get minimize, maximize and close in their title bars (appmenu:minimize,maximize,close): the
  * settings.ini of GTK 3 and 4 in the home, and the GSettings default when the GNOME schema is installed. What the
- * person already set is kept. */
+ * person already set is kept. Flatpak apps get it from dconf (build_appearance_script in settings.c). */
 void write_button_layout(const struct container_files *f);
