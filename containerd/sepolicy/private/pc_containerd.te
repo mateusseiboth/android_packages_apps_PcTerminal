@@ -74,3 +74,10 @@ allow pc_containerd hal_graphics_allocator:fd use;
 #   domain.te forbids to every domain but init, kernel and recovery (neverallow ... block_device:blk_file
 #   { open read write }): the watcher needs a domain of its own that is not a coredomain, or a relabel of the
 #   disks it reads.
+
+# The Android shell of a terminal of a user other than 0 gets that user's storage (enter_user_storage in
+# sysops_linux.c, issue #744): its own mount namespace, / made a slave, and /mnt/user/<user> bound on /storage, which
+# in init's namespace is the bind of /mnt/user/0 (init.rc), so the mount point is a mnt_user_file directory. None of
+# these is in an AOSP neverallow (only isolated apps have one on these types). Needed under enforcing.
+allow pc_containerd rootfs:dir mounton;
+allow pc_containerd { mnt_user_file storage_file }:dir { search getattr mounton };

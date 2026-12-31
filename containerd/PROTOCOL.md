@@ -409,6 +409,9 @@ master fd
 - The pty comes from the host's devpts; `pid` is the host pid. The environment is the daemon's (init's
   `PATH`, `BOOTCLASSPATH` and the rest, which `am`, `pm` and `cmd` need) plus `HOME=/data/local/tmp`,
   `TERM=xterm-256color` and `USER=shell`; the shell starts in `/data/local/tmp`.
+- For a user other than 0 the shell runs in a mount namespace of its own (a slave of init's) with
+  `/mnt/user/<user>` bound on `/storage`, as the zygote does for that user's apps, and has that user's everybody
+  group (`<user>09997`), so `/sdcard` and `/storage/emulated/<user>` are that user's storage (issue #744).
 - The peer check is the daemon's own (root and the system app); the Terminal offers it only to the PC's
   administrators.
 
