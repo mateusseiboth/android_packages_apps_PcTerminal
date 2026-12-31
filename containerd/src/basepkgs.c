@@ -16,6 +16,10 @@ struct base_profile {
 	const char *upgrade;
 	const char *ssh;      /* OpenSSH server package, installed only on demand for Antigravity */
 	const char *is_installed; /* shell test of the package named $p, true when it is installed: only the rest go in */
+	/* The screen reader (#34), only for a user who turned it on: Orca, eSpeak NG and speech-dispatcher (all of them
+	 * or the run fails), and what makes them speak, tried one by one like the optional packages. */
+	const char *reader_core;
+	const char *reader_optional;
 };
 
 #define STRINGIFY(x) #x
@@ -57,6 +61,18 @@ struct base_profile {
  * without systemd it changes nothing.
  */
 
+/*
+ * The screen reader (#34): Orca reads the apps through the AT-SPI bus (at-spi2-core, which D-Bus starts on the session
+ * bus) and speaks through speech-dispatcher, which Orca's python3-speechd starts on demand and which plays through the
+ * session's PulseAudio server (PULSE_SERVER, so PipeWire's Android sink). eSpeak NG is its voice: Debian and Fedora
+ * ship speech-dispatcher's eSpeak NG module apart (Debian only recommends it, and the install skips recommendations),
+ * openSUSE names it speech-dispatcher-module-espeak, the others build it in. setproctitle names Orca's process "orca",
+ * so the session sees it running (Debian and Arch already depend on it; Fedora only recommends psutil). dbus-daemon is
+ * there for the AT-SPI bus where the distribution's default is dbus-broker. libglib2.0-bin is Debian's gsettings,
+ * with which the session tells the toolkits that a screen reader runs.
+ */
+#define READER_CORE "orca espeak-ng speech-dispatcher"
+
 static const struct base_profile APT = {
 	"export DEBIAN_FRONTEND=noninteractive",
 	"apt-get update",
@@ -69,6 +85,9 @@ static const struct base_profile APT = {
 	"apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade",
 	"openssh-server",
 	"dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q 'ok installed'",
+	READER_CORE,
+	"speech-dispatcher-espeak-ng speech-dispatcher-audio-plugins python3-speechd at-spi2-core dbus-daemon "
+	"python3-setproctitle python3-psutil libglib2.0-bin",
 };
 
 static const struct base_profile DNF = {
@@ -83,6 +102,8 @@ static const struct base_profile DNF = {
 	"dnf -y upgrade",
 	"openssh-server",
 	"rpm -q --whatprovides $p >/dev/null 2>&1",
+	READER_CORE,
+	"speech-dispatcher-espeak-ng python3-speechd at-spi2-core dbus-daemon python3-setproctitle python3-psutil",
 };
 
 /*
@@ -103,6 +124,8 @@ static const struct base_profile PACMAN = {
 	"pacman -Syu --noconfirm",
 	"openssh",
 	"pacman -T $p >/dev/null 2>&1",
+	READER_CORE,
+	"at-spi2-core python-setproctitle python-psutil",
 };
 
 static const struct base_profile APK = {
@@ -117,6 +140,8 @@ static const struct base_profile APK = {
 	"apk upgrade",
 	"openssh-server",
 	"apk info -e $p >/dev/null 2>&1",
+	READER_CORE,
+	"at-spi2-core py3-setproctitle py3-psutil",
 };
 
 static const struct base_profile ZYPPER = {
@@ -131,6 +156,8 @@ static const struct base_profile ZYPPER = {
 	"zypper -n update",
 	"openssh-server",
 	"rpm -q --whatprovides $p >/dev/null 2>&1",
+	READER_CORE,
+	"speech-dispatcher-module-espeak python3-speechd at-spi2-core python3-setproctitle python3-psutil",
 };
 
 /* Void is not checked against its repository: the sound packages are the ones its handbook names. */
@@ -145,6 +172,8 @@ static const struct base_profile XBPS = {
 	"xbps-install -yu xbps && xbps-install -yu",
 	"openssh",
 	"xbps-query $p >/dev/null 2>&1",
+	READER_CORE,
+	"at-spi2-core python3-setproctitle python3-psutil",
 };
 
 /* ---- the distributions ---------------------------------------------------------------------- */
@@ -205,11 +234,11 @@ static const char *const LOCKS[] = {
 	"  fail $1\n"                                                                                             \
 	"}\n"
 
-/* FNV-1a over the sound and the optional lists: any change of a name gives a new stamp. */
-int build_base_stamp(const struct base_profile *p, char *out, size_t cap)
+/* FNV-1a over a required and an optional list: any change of a name gives a new stamp. */
+static int build_lists_stamp(const char *required, const char *optional, char *out, size_t cap)
 {
 	unsigned long long hash = 14695981039346656037ull;
-	const char *const LISTS[] = { p->core, " ", p->optional };
+	const char *const LISTS[] = { required, " ", optional };
 	for (size_t i = 0; i < sizeof LISTS / sizeof *LISTS; i++)
 		for (const char *c = LISTS[i]; *c; c++)
 			hash = (hash ^ (unsigned char)*c) * 1099511628211ull;
@@ -217,12 +246,34 @@ int build_base_stamp(const struct base_profile *p, char *out, size_t cap)
 	return n < 0 || (size_t)n >= cap ? -1 : 0;
 }
 
+/* text is the stamp, with or without its newline. */
+static int is_stamp_text(const char *stamp, const char *text)
+{
+	size_t len = strcspn(text, "\n");
+	return len == strlen(stamp) && !strncmp(text, stamp, len) && !text[len + (text[len] == '\n')];
+}
+
+/* The sound and the optional lists. */
+int build_base_stamp(const struct base_profile *p, char *out, size_t cap)
+{
+	return build_lists_stamp(p->core, p->optional, out, cap);
+}
+
 int is_base_stamp_current(const struct base_profile *p, const char *text)
 {
 	char stamp[BASE_STAMP_MAX];
-	size_t len = strcspn(text, "\n");
-	return !build_base_stamp(p, stamp, sizeof stamp) && len == strlen(stamp) && !strncmp(text, stamp, len) &&
-	       !text[len + (text[len] == '\n')];
+	return !build_base_stamp(p, stamp, sizeof stamp) && is_stamp_text(stamp, text);
+}
+
+int build_screen_reader_stamp(const struct base_profile *p, char *out, size_t cap)
+{
+	return build_lists_stamp(p->reader_core, p->reader_optional, out, cap);
+}
+
+int is_screen_reader_stamp_current(const struct base_profile *p, const char *text)
+{
+	char stamp[BASE_STAMP_MAX];
+	return !build_screen_reader_stamp(p, stamp, sizeof stamp) && is_stamp_text(stamp, text);
 }
 
 /* Only what the container lacks goes in (a container made before a list change gets the new names, #735): the
@@ -259,6 +310,44 @@ int build_base_script(const struct base_profile *p, int is_waited, char *out, si
 			 "echo %s > /" BASE_DONE "\n",
 			 LOCKS[!!is_waited], p->prepare, p->is_installed, p->core, p->optional, p->refresh, p->install,
 			 p->install, p->install, stamp);
+	return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+/* ---- the screen reader (#34) ----------------------------------------------------------------- */
+
+/* Like the base packages' run, as root in the background: once per start of the container (a run offline tries again
+ * at the next start), on the base packages' lock, so the two never run the package manager at once. */
+int build_screen_reader_script(const struct base_profile *p, char *out, size_t cap)
+{
+	char stamp[BASE_STAMP_MAX];
+	if (!p || build_screen_reader_stamp(p, stamp, sizeof stamp))
+		return -1;
+	int n = snprintf(out, cap,
+			 "mkdir -p /var/log /var/lib/pc-containerd /run\n"
+			 "[ -e /run/pc-screen-reader.tried ] && exit 0\n"
+			 ": > /run/pc-screen-reader.tried\n"
+			 "exec >/" SCREEN_READER_LOG " 2>&1\n"
+			 "fail() { exit $1; }\n"
+			 "set -x\n"
+			 "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "exec 9>/run/pc-base-packages.lock\n"
+			 "command -v flock >/dev/null 2>&1 && flock 9\n"
+			 "%s\n"
+			 "rm -f /" SCREEN_READER_DONE "\n"
+			 "missing() { m=; for p in \"$@\"; do %s || m=\"$m $p\"; done; echo $m; }\n"
+			 "{ set +x; } 2>/dev/null\n"
+			 "core=$(missing %s)\n"
+			 "optional=$(missing %s)\n"
+			 "set -x\n"
+			 ": missing: $core / $optional\n"
+			 "[ -z \"$core$optional\" ] || {\n"
+			 "  %s || fail " TO_STRING(BASE_FAIL_REFRESH) "\n"
+			 "  [ -z \"$core\" ] || %s $core || fail " TO_STRING(BASE_FAIL_INSTALL) "\n"
+			 "  [ -z \"$optional\" ] || %s $optional || for p in $optional; do %s $p || echo \"not installed: $p\"; done\n"
+			 "}\n"
+			 "echo %s > /" SCREEN_READER_DONE "\n",
+			 p->prepare, p->is_installed, p->reader_core, p->reader_optional, p->refresh, p->install, p->install,
+			 p->install, stamp);
 	return n < 0 || (size_t)n >= cap ? -1 : 0;
 }
 

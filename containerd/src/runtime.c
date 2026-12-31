@@ -121,11 +121,21 @@ int build_exec_env(struct exec_env *e, const struct env_input *in, const char *c
 		{ "QT_IM_MODULE", "fcitx" },
 		{ "XMODIFIERS", "@im=fcitx" },
 	};
+	/* The screen reader on (#34, session.c "screen-reader"): Qt 5 and 6, Chromium and Electron, and Firefox expose their
+	 * windows to AT-SPI only when they are told a screen reader runs; GTK 3 and 4 always do. Off, none is set. */
+	const char *const SCREEN_READER[][2] = {
+		{ "QT_ACCESSIBILITY", "1" },
+		{ "QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1" },
+		{ "ACCESSIBILITY_ENABLED", "1" },
+		{ "GNOME_ACCESSIBILITY", "1" },
+	};
 	int failed = 0;
 	for (size_t i = 0; i < sizeof DEFAULTS / sizeof *DEFAULTS; i++)
 		failed |= DEFAULTS[i][1] && set_var(&b, DEFAULTS[i][0], DEFAULTS[i][1]);
 	for (size_t i = 0; in->has_fcitx5 && i < sizeof INPUT_METHOD / sizeof *INPUT_METHOD; i++)
 		failed |= set_var(&b, INPUT_METHOD[i][0], INPUT_METHOD[i][1]);
+	for (size_t i = 0; in->has_screen_reader && i < sizeof SCREEN_READER / sizeof *SCREEN_READER; i++)
+		failed |= set_var(&b, SCREEN_READER[i][0], SCREEN_READER[i][1]);
 	if (in->use_pty)
 		failed |= set_var(&b, "TERM", "xterm-256color");
 	for (int i = 0; i < count; i++)

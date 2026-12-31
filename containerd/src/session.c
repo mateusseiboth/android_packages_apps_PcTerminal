@@ -328,9 +328,38 @@ static void build_camera(struct command *c, program_paths paths) { add_arg(c, "%
 
 /* ---- the screen reader ------------------------------------------------------------------------ */
 
-/* Orca, when the person asked for a screen reader with the session (features, PROTOCOL.md). It gets its keys from
- * PcWayland's org.freedesktop.a11y.KeyboardMonitor (x11/pc-a11y, started by D-Bus when Orca asks for it). */
-static void build_screen_reader(struct command *c, program_paths paths) { add_arg(c, "%s", paths[0]); }
+/*
+ * Orca, when the person asked for a screen reader with the session (features, PROTOCOL.md; #34). It gets its keys from
+ * PcWayland's org.freedesktop.a11y.KeyboardMonitor (x11/pc-a11y, started by D-Bus when Orca asks for it) and speaks
+ * through speech-dispatcher and eSpeak NG, which its python3-speechd starts and which play through PULSE_SERVER.
+ * As the user, one per session: the lock, which Orca itself holds once it runs, keeps a second start from running a
+ * second Orca, whatever its process is called. It waits for Orca to be installed (the screen reader's packages may be
+ * going in, basepkgs.h), then for the session bus and the sound server, and tells the toolkits that a screen reader
+ * runs (GSettings, which AT-SPI's IsEnabled follows: Qt, Chromium and Firefox then expose their windows).
+ */
+static const char SCREEN_READER_SCRIPT[] =
+	"exec 9>\"${XDG_RUNTIME_DIR:-/tmp}/pc-screen-reader.lock\"\n"
+	"command -v flock >/dev/null 2>&1 && { flock -n 9 || exit 0; }\n"
+	"i=0; until command -v orca >/dev/null 2>&1 || [ $i -ge %d ]; do sleep 2; i=$((i + 1)); done\n"
+	"command -v orca >/dev/null 2>&1 || exit 0\n"
+	"i=0; until { [ -S /run/user/%u/bus ] && [ -S /run/user/%u/pulse/native ]; } || [ $i -ge 30 ]; do sleep 1; i=$((i + 1)); done\n"
+	"command -v gsettings >/dev/null 2>&1 && {\n"
+	"  gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled true\n"
+	"  gsettings set org.gnome.desktop.interface toolkit-accessibility true\n"
+	"} >/dev/null 2>&1\n"
+	"log=/var/tmp/pc-orca.log; { : >>$log; } 2>/dev/null || log=/dev/null\n"
+	"exec orca >>$log 2>&1\n";
+
+/* Without Orca and without packages for the distribution there is nothing to wait for. */
+static void build_screen_reader(struct command *c, program_paths paths)
+{
+	char orca[PROGRAM_PATH_MAX];
+	if (find_program(c->t->root_fd, "orca", orca, sizeof orca) && !find_base_profile(c->t->distro))
+		return;
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, SCREEN_READER_SCRIPT, BASE_WAIT_SECONDS / 2, CONTAINER_USER_ID, CONTAINER_USER_ID);
+}
 
 /* Fcitx5, when the container has it (#734): once per session, as the container's user, with the session's Wayland and
  * X11. Its Wayland frontend binds PcWayland's zwp_input_method_v2, so it serves the text fields of Wayland apps
@@ -348,6 +377,30 @@ static int is_screen_reader_off(const struct session_target *t)
 	unsigned user = (t->id_base - HOST_ID_START) / AID_USER_OFFSET;
 	read_user_features(t->env, user, &f);
 	return !f.screen_reader;
+}
+
+/* The screen reader's packages (basepkgs.h, #34): in the background, as root, at a start of a container whose user
+ * turned the switch on. */
+static void build_screen_reader_packages(struct command *c, program_paths paths)
+{
+	char script[SCRIPT_MAX];
+	if (build_screen_reader_script(find_base_profile(c->t->distro), script, sizeof script))
+		return;
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, "%s", script);
+}
+
+/* Nothing to do while the switch is off, for a distribution without packages, or once a run recorded the stamp of
+ * today's list. The base packages go first: while they are pending, this waits for a later start or exec. */
+static int has_screen_reader_packages(const struct session_target *t)
+{
+	char done[BASE_STAMP_MAX + 2];
+	const struct base_profile *profile = find_base_profile(t->distro);
+	if (is_screen_reader_off(t) || !profile || !has_base_packages(t))
+		return 1;
+	read_root_text(t, SCREEN_READER_DONE, done, sizeof done);
+	return is_screen_reader_stamp_current(profile, done);
 }
 
 /* Folders made for the fragment: the container's root owns them and everyone reads them, whatever the
@@ -431,7 +484,8 @@ static void build_user_environment(struct command *c, program_paths paths)
 	add_arg(c, "i=0; until systemctl --user show-environment >/dev/null 2>&1 || [ $i -ge 90 ]; do sleep 1; i=$((i + 1)); done\n"
 		   "exec systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_DATA_DIRS "
 		   "XDG_DESKTOP_PORTAL_DIR XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME XCURSOR_SIZE "
-		   "PULSE_SERVER BROWSER PC_STORAGE FLATPAK_USER_DIR LANG PATH QT_IM_MODULE XMODIFIERS\n");
+		   "PULSE_SERVER BROWSER PC_STORAGE FLATPAK_USER_DIR LANG PATH QT_IM_MODULE XMODIFIERS QT_ACCESSIBILITY "
+		   "QT_LINUX_ACCESSIBILITY_ALWAYS_ON ACCESSIBILITY_ENABLED GNOME_ACCESSIBILITY\n");
 }
 
 /* The bus piece runs while a dbus-daemon of the session's runs: one started with --system (or the system's
@@ -746,6 +800,8 @@ static const struct piece PIECES[] = {
 	{ "locale", { "localedef" }, { { { "localedef" }, build_locale, 0 } }, NULL, 1, has_wanted_locale },
 	{ "pacman-keyring", { "pacman-key" }, { { { "sh", "pacman-key" }, build_pacman_keyring, 0 } }, NULL, 1, has_pacman_keyring },
 	{ "base-packages", { "pc-base-packages" }, { { { "sh" }, build_base_packages, 0 } }, NULL, 1, has_base_packages },
+	{ "screen-reader-packages", { "pc-screen-reader-packages" }, { { { "sh" }, build_screen_reader_packages, 0 } }, NULL, 1,
+	  has_screen_reader_packages },
 	{ "system-bus", { "pc-system-bus" }, { { { "pc-system-bus" }, build_system_bus, 1 } }, NULL, 1, is_bus_from_systemd },
 	{ "user-manager", { "pc-user-manager" }, { { { "sh", "systemctl" }, build_user_manager, 0 } }, NULL, 1, is_user_manager_off },
 	{ "flatpak-repo", { "flatpak" }, { { { "flatpak" }, build_flatpak_repo, 0 } }, NULL, 1, has_flatpak_repo },
@@ -762,10 +818,11 @@ static const struct piece PIECES[] = {
 	{ "notifications", { "pc-notifications" }, { { { "pc-notifications" }, build_notifications, 1 } }, NULL, 0, NULL },
 	{ "mpris", { "pc-mpris" }, { { { "pc-mpris" }, build_mpris, 1 } }, NULL, 0, NULL },
 	{ "portal", { "pc-portal" }, { { { "pc-portal" }, build_portal, 1 } }, NULL, 0, NULL },
-	{ "screen-reader", { "orca" }, { { { "orca" }, build_screen_reader, 0 } }, NULL, 0, is_screen_reader_off },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
 	{ "camera", { "pc-camera" }, { { { "pc-camera" }, build_camera, 1 } }, NULL, 0, NULL },
 	{ "audio", { "pc-audio" }, { { { "pc-audio" }, build_audio, 1 } }, NULL, 0, is_audio_left_to_portal },
+	/* After the sound, which it speaks through. */
+	{ "screen-reader", { "orca" }, { { { "sh" }, build_screen_reader, 0 } }, NULL, 0, is_screen_reader_off },
 	{ "x11",
 	  { "xwayland-satellite" },
 	  { { { "xwayland-satellite", "Xwayland" }, build_satellite, 1 }, { { "xwayland-satellite", "Xwayland" }, build_satellite, 0 } },

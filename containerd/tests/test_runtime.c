@@ -17,7 +17,7 @@ static void finds_who_owns_the_storage(void)
 static void builds_the_environment_with_overrides(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL, 0, 0 };
 	const char *keys[] = { "LANG", "GDK_BACKEND" }, *values[] = { "pt_BR.UTF-8", "wayland" };
 	CHECK(!build_exec_env(&e, &in, keys, values, 2));
 	CHECK(e.count == 22);
@@ -52,7 +52,7 @@ static void builds_the_environment_with_overrides(void)
 static void points_apps_at_fcitx5_when_it_is_there(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, 0 };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	int count = e.count;
 	for (int i = 0; i < e.count; i++)
@@ -70,7 +70,7 @@ static void points_apps_at_fcitx5_when_it_is_there(void)
 static void points_programs_at_the_session(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, 0 };
 	const char *keys[] = { "DISPLAY", "QT_QPA_PLATFORM" }, *values[] = { ":1", "xcb" };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK_STR(e.vars[7], "WAYLAND_DISPLAY=/run/pc-wayland/wayland-0");
@@ -102,7 +102,7 @@ static int has_var(const struct exec_env *e, const char *prefix)
 static void leaves_the_users_flatpak_to_the_user(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, 0 };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK(has_var(&e, "FLATPAK_USER_DIR=/var/lib/flatpak-user"));
 	in.uid = 0;
@@ -112,6 +112,26 @@ static void leaves_the_users_flatpak_to_the_user(void)
 	CHECK(has_var(&e, "XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:"));
 }
 
+/* The screen reader switch on (#34): Qt, Chromium and Electron, and Firefox expose their windows to AT-SPI, where
+ * Orca reads them. GTK does it by itself. Off, none of it is set. */
+static void turns_on_accessibility_with_the_screen_reader(void)
+{
+	struct exec_env e;
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, 0 };
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	int count = e.count;
+	CHECK(!has_var(&e, "QT_LINUX_ACCESSIBILITY_ALWAYS_ON="));
+	CHECK(!has_var(&e, "ACCESSIBILITY_ENABLED="));
+	in.has_screen_reader = 1;
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK(e.count == count + 4);
+	CHECK_STR(e.vars[count], "QT_ACCESSIBILITY=1");
+	CHECK_STR(e.vars[count + 1], "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1");
+	CHECK_STR(e.vars[count + 2], "ACCESSIBILITY_ENABLED=1");
+	CHECK_STR(e.vars[count + 3], "GNOME_ACCESSIBILITY=1");
+	CHECK(!has_var(&e, "NO_AT_BRIDGE="));
+}
+
 int main(void)
 {
 	RUN(finds_who_owns_the_storage);
@@ -119,5 +139,6 @@ int main(void)
 	RUN(points_apps_at_fcitx5_when_it_is_there);
 	RUN(points_programs_at_the_session);
 	RUN(leaves_the_users_flatpak_to_the_user);
+	RUN(turns_on_accessibility_with_the_screen_reader);
 	return CHECK_DONE();
 }

@@ -65,10 +65,41 @@ static void installs_only_missing_packages_and_records_the_stamp(void)
 	CHECK(strstr(script, "pipewire pipewire-pulse wireplumber") != NULL);
 }
 
+/* The screen reader (#34): Orca, eSpeak NG and speech-dispatcher under each family's own names, queued behind the
+ * base packages on their lock, with a stamp of its own list. A distribution without a profile gets no script. */
+static void installs_the_screen_reader_with_each_familys_names(void)
+{
+	static const struct {
+		const char *distro, *name;
+	} FAMILIES[] = {
+		{ "debian", "speech-dispatcher-espeak-ng" },       { "fedora", "python3-speechd" },
+		{ "archlinux", "python-setproctitle" },            { "alpine", "py3-setproctitle" },
+		{ "opensuse", "speech-dispatcher-module-espeak" }, { "voidlinux", "python3-setproctitle" },
+	};
+	char script[SCRIPT_CAP], stamp[BASE_STAMP_MAX], done[256];
+	for (size_t i = 0; i < sizeof FAMILIES / sizeof *FAMILIES; i++) {
+		const struct base_profile *p = find_base_profile(FAMILIES[i].distro);
+		CHECK(!build_screen_reader_script(p, script, sizeof script));
+		CHECK(strstr(script, "core=$(missing orca espeak-ng speech-dispatcher)") != NULL);
+		CHECK(strstr(script, FAMILIES[i].name) != NULL);
+		CHECK(strstr(script, "exec 9>/run/pc-base-packages.lock\n") != NULL);
+		CHECK(strstr(script, "exec >/" SCREEN_READER_LOG " 2>&1\n") != NULL);
+		CHECK(!build_screen_reader_stamp(p, stamp, sizeof stamp));
+		snprintf(done, sizeof done, "echo %s > /" SCREEN_READER_DONE "\n", stamp);
+		CHECK(strstr(script, done) != NULL);
+		CHECK(strcmp(stamp, build_stamp(FAMILIES[i].distro)) != 0);
+		CHECK(is_screen_reader_stamp_current(p, stamp));
+		CHECK(!is_screen_reader_stamp_current(p, build_stamp(FAMILIES[i].distro)));
+		CHECK(!is_screen_reader_stamp_current(p, ""));
+	}
+	CHECK(build_screen_reader_script(NULL, script, sizeof script) != 0);
+}
+
 int main(void)
 {
 	RUN(stamps_each_package_list);
 	RUN(tells_whether_the_recorded_list_is_current);
 	RUN(installs_only_missing_packages_and_records_the_stamp);
+	RUN(installs_the_screen_reader_with_each_familys_names);
 	return CHECK_DONE();
 }

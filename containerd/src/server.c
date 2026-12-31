@@ -781,6 +781,7 @@ struct exec_request {
 	struct pc_settings settings;
 	char lang[48];
 	int has_fcitx5;
+	int has_screen_reader;
 	struct exec_env env;
 };
 
@@ -870,7 +871,7 @@ static const char *read_env(struct request *q, struct exec_request *x)
 		values[n++] = m->str;
 	}
 	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty, x->lang, x->settings.cursor_size, x->storage,
-				x->has_fcitx5 };
+				x->has_fcitx5, x->has_screen_reader };
 	return build_exec_env(&x->env, &in, keys, values, n) ? fail(q, "bad_request", "env has a name that is not valid") : NULL;
 }
 
@@ -894,10 +895,14 @@ static int has_fcitx5(int root)
 	return 0;
 }
 
-/* Android's settings and the LANG they give in this container (settings.h), and its input method. */
+/* Android's settings and the LANG they give in this container (settings.h), its input method, and the user's screen
+ * reader switch (#34). */
 static void read_exec_settings(struct request *q, const struct container *c, struct exec_request *x)
 {
 	char path[PATH_MAX];
+	struct pc_features features;
+	read_user_features(q->s->env, q->user, &features);
+	x->has_screen_reader = features.screen_reader;
 	build_settings_path(q, path, sizeof path);
 	read_settings(path, &x->settings);
 	int root = open_rootfs(q, c);
@@ -962,7 +967,8 @@ static int build_session_target(struct request *q, const struct container *c, st
 	set_account(&x, c, 0);
 	read_shell(q, c, &x);
 	read_exec_settings(q, c, &x);
-	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage, x.has_fcitx5 };
+	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage, x.has_fcitx5,
+				x.has_screen_reader };
 	int root = open_rootfs(q, c);
 	build_exec_cgroup_path(q, c, cgroup_dir, sizeof cgroup_dir);
 	*t = (struct session_target){ q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,

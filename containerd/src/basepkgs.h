@@ -52,6 +52,18 @@ int build_updates_script(const struct base_profile *p, int is_upgrade, char *out
 /* The user's script for its own Flatpak installation. */
 int build_user_updates_script(int is_upgrade, char *out, size_t cap);
 
+/* The screen reader of the Linux apps (#34, README "Screen reader"): Orca, eSpeak NG and speech-dispatcher with its
+ * eSpeak NG module and the AT-SPI bus, under the distribution's own names, for a container whose user turned the
+ * switch on (switches.h). The run writes the stamp of the list to SCREEN_READER_DONE once Orca, eSpeak NG and
+ * speech-dispatcher are in; its log is SCREEN_READER_LOG. */
+#define SCREEN_READER_DONE "var/lib/pc-containerd/screen-reader.done"
+#define SCREEN_READER_LOG "var/log/pc-screen-reader.log"
+int build_screen_reader_stamp(const struct base_profile *p, char *out, size_t cap);
+int is_screen_reader_stamp_current(const struct base_profile *p, const char *text);
+/* The root script, run in the background at a start: it tries once per start of the container, queues behind the base
+ * packages on their lock, installs only what is missing and removes nothing; -1 when p is NULL or it does not fit. */
+int build_screen_reader_script(const struct base_profile *p, char *out, size_t cap);
+
 /* Shell step that installs the distribution's OpenSSH server package under /run/pc-base-packages.lock (flock 9),
  * logging to /var/log/pc-antigravity-ssh.log; -1 when p has no SSH package or the script does not fit. */
 int build_ssh_install_script(const struct base_profile *p, char *out, size_t cap);

@@ -270,9 +270,10 @@ the request is optional: without any, the reply only reads them. `gamepads` show
 running container, and `kvm` shows `/dev/kvm`, each as an id-mapped clone owned by the container's user. They are
 kept in `/data/linux/<userId>/features.json` (root's, 0600); the request applies them to the running containers
 at once, `start` and the watcher do it for the others, and a controller that is unplugged or plugged in follows
-within a moment. `vpn` is `follow` or `bypass` (see `network`). `screen_reader` (off by default, unlike the others) starts Orca with
-each container's session, from the next start or exec of the container on (PcWayland's `a11y` bridge service gives
-it its keys). `kvm_available` is whether the host has
+within a moment. `vpn` is `follow` or `bypass` (see `network`). `screen_reader` (off by default, unlike the others) installs Orca, eSpeak NG and
+speech-dispatcher in each container and starts Orca with its session, from the next start or exec of the container on,
+and sets the accessibility variables of every exec (README, "Screen reader"; PcWayland's `a11y` bridge service gives
+Orca its keys). `kvm_available` is whether the host has
 `/dev/kvm`; `gamepad_nodes` how many controller nodes it has now. `kfd` shows `/dev/kfd` (ROCm on AMD GPUs;
 `kfd_available` says whether the host has it), `uinput` `/dev/uinput` (virtual input devices, which Android gets too) and
 `tun` `/dev/net/tun` (Android's `/dev/tun`; it only works in a network namespace the container makes itself, as podman's

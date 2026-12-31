@@ -261,6 +261,56 @@ static void installs_newer_base_packages_in_older_containers(void)
 	CHECK(start_distro("debian") == 1 && is_base_run(fake.exec_log[0]));
 }
 
+/* The Android user's switches (switches.h): this test's container belongs to user 10. */
+static void write_user_switches(const char *json)
+{
+	char path[256];
+	snprintf(path, sizeof path, "%s/10/features.json", fake_env.data_root);
+	fake_write(path, json);
+}
+
+static int has_run(const char *text)
+{
+	for (int i = 0; i < fake.execs && i < 16; i++)
+		if (strstr(fake.exec_log[i], text))
+			return 1;
+	return 0;
+}
+
+/* The screen reader switch (#34). On, a start installs Orca, eSpeak NG and speech-dispatcher once the base packages
+ * are done (as root, in the background, until their stamp is recorded), and starts Orca as the user: at once when it
+ * is there, or once it is installed. Off, neither runs; Orca already running is left alone. */
+static void installs_and_starts_the_screen_reader_when_it_is_on(void)
+{
+	static const char *const SH[] = { "sh" };
+	static const char *const SH_ORCA[] = { "sh", "orca" };
+	char base[BASE_STAMP_MAX], reader[BASE_STAMP_MAX];
+	const struct base_profile *p = find_base_profile("debian");
+	CHECK(!build_base_stamp(p, base, sizeof base) && !build_screen_reader_stamp(p, reader, sizeof reader));
+	make_container(SH, 1);
+	write_rootfs_file(BASE_DONE, base);
+	CHECK(start_distro("debian") == 0); /* off by default */
+	write_user_switches("{\"screen_reader\":true}");
+	CHECK(start_distro("debian") == 2);
+	CHECK(has_run(SCREEN_READER_LOG) && has_run("exec orca"));
+	CHECK(fake.last_uid == 1000); /* Orca, after the packages */
+	write_rootfs_file(SCREEN_READER_DONE, reader);
+	fake.execs = 0;
+	CHECK(start_distro("debian") == 1 && has_run("exec orca") && !has_run(SCREEN_READER_LOG));
+	/* The base packages first: the screen reader's wait for the next start. */
+	make_container(SH, 1);
+	CHECK(start_distro("debian") == 2 && is_base_run(fake.exec_log[0]) && !has_run(SCREEN_READER_LOG) && has_run("exec orca"));
+	make_container(SH_ORCA, 2);
+	write_rootfs_file(BASE_DONE, base);
+	write_rootfs_file(SCREEN_READER_DONE, reader);
+	fake_add_process(cgroup_dir, 7001, "orca");
+	CHECK(start_distro("debian") == 0);
+	/* No packages for this distribution and no Orca: nothing to wait for. */
+	make_container(SH, 1);
+	CHECK(start_distro(NULL) == 0);
+	write_user_switches("{\"screen_reader\":false}");
+}
+
 int main(void)
 {
 	fake_setup();
@@ -279,6 +329,7 @@ int main(void)
 	RUN(keeps_going_when_a_piece_fails);
 	RUN(writes_readable_files_under_any_umask);
 	RUN(installs_newer_base_packages_in_older_containers);
+	RUN(installs_and_starts_the_screen_reader_when_it_is_on);
 	fake_cleanup();
 	return CHECK_DONE();
 }
