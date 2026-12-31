@@ -9,6 +9,21 @@ import org.junit.Test
 private fun line(json: String) = listOf(json to null)
 
 class AntigravityTest {
+    private fun container(name: String, state: ContainerState = ContainerState.STOPPED) =
+        Container(name = name, distro = "debian", release = "trixie", created = 1, user = "mateus", state = state)
+
+    @Test
+    fun suggestsTheExistingContainerBeforeAnyOther() {
+        // #776: with containers already there, Antigravity's setup offers one of them before a new install.
+        assertNull(AntigravityBridge.findSuggestedContainer(emptyList()))
+        assertEquals("debian", AntigravityBridge.findSuggestedContainer(listOf(container("debian"))))
+        assertEquals(
+            "ubuntu",
+            AntigravityBridge.findSuggestedContainer(listOf(container("debian"), container("ubuntu", ContainerState.RUNNING))),
+        )
+        assertEquals("debian", AntigravityBridge.findSuggestedContainer(listOf(container("debian"), container("ubuntu"))))
+    }
+
     @Test
     fun authorizesOnlyGoogleAntigravityWithTrustedCertificate() {
         assertTrue(Antigravity.isAuthorizedCaller("com.google.android.apps.antigravity", hasTrustedCertificate = true))

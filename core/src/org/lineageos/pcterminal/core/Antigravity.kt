@@ -216,6 +216,13 @@ object AntigravityBridge {
     fun <F> chooseContainer(client: ContainerClient<F>, name: String): ContainerError? =
         client.features(FeaturesUpdate(antigravity = name)).errorOrNull()
 
+    /**
+     * The container Antigravity's setup offers first, so a person with Linux already installed reuses it instead of
+     * installing a second one (#776): the only one, else a running one, else the first. Null without containers.
+     */
+    fun findSuggestedContainer(containers: List<Container>): String? =
+        (containers.firstOrNull { it.state == ContainerState.RUNNING } ?: containers.firstOrNull())?.name
+
     /** No container is chosen for Antigravity, or the chosen one is gone: the person picks or installs one. */
     fun isSetupNeeded(error: ContainerError?): Boolean = error == ContainerError.NOT_FOUND
 }
