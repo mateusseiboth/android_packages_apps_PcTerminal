@@ -1217,46 +1217,29 @@ tools/typecheck.sh                           # compiles core + Compose UI agains
 
 ## SELinux
 
-`pc_containerd` is a permissive domain with the allow rules for what it does on its own files (`/data/linux`, `/data/misc/pc-wayland`, the device nodes) and none yet for the mounts below (the whole device is permissive for now). It labels
-the binary, the socket (`pc_containerd_socket`), `/data/linux` (`pc_linux_data_file`) and
-`/data/misc/pc-wayland` (`pc_wayland_data_file`), and lets `system_app` connect, list and watch (inotify) the
-compositor's sound folder and open its FIFOs (PcWayland's `AudioHub`). An enforcing build needs: mount
-permissions for proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and binds below `/data/linux` (AOSP's neverallows
-forbid most of them to a coredomain), `pivot_root`, `cap_userns` capabilities, `open_tree`/`mount_setattr` on
-`media_rw_data_file`, writes to `/sys/fs/cgroup`, the external volumes (below), and above all a domain of their own for the containers'
-programs (a transition on exec from `pc_linux_data_file`, outside `coredomain`), or a vendor-side helper.
+`pc_containerd` is enforcing (`containerd/sepolicy/private/pc_containerd.te`). It labels the binary, the socket
+(`pc_containerd_socket`), `/data/linux` (`pc_linux_data_file`) and `/data/misc/pc-wayland` (`pc_wayland_data_file`),
+and lets `system_app` connect, use the compositor's folder (sound pipes, Wayland socket) and read the icons the daemon
+passes.
 
-An own home (see Own home) adds `search`, `getattr`, `add_name` and `create` on `media_rw_data_file` folders and
-`setattr` (`chown`, `chmod`) on the folders the daemon makes below `/data/media/<userId>/linux`; with the device
-permissive nothing is denied now.
+Every program the daemon starts in a container runs in `pc_containerd` too: they are files of the container's root
+file system, and AOSP lets only an `exec_type` be a domain's entrypoint. The domain has what a Linux system does with
+its own files, `/proc` (all but `proc_security`) and `/sys` read, cgroups, the host's network, the person's storage
+and external volumes (including Disks' mounts, `pc_disks_media_file`), the device nodes given to containers (the disks
+are `pc_disk_block_device` and `/dev/kfd` is `pc_kfd_device`, both from the device tree), and the Android shell's
+transition to `shell` (or `su` on userdebug builds with rooted debugging on).
 
-The external volumes (see External storage) add to the daemon's domain, with the labels as vold's mounts
-carry them (check `ls -Z /mnt/media_rw`; file systems without a `genfscon` label show as `unlabeled`):
+What AOSP's neverallows keep from a core domain comes from the `pc_container_runtime` attribute of our system/sepolicy
+fork, which the domain carries: mounting file systems (proc, sysfs, cgroup2, tmpfs, devpts, mqueue, FUSE), `sys_ptrace`
+for the containers' namespaces, `dac_override`, `setfcap`, SysV IPC among its own processes, `/dev/kvm`, and finding
+netd's service for `ndc network users` (the VPN).
 
-- `allow pc_containerd mnt_media_rw_file:dir { search getattr };` for `/mnt/media_rw` (`open`, `flock`).
-- `allow pc_containerd { vfat sdcardfs fuse unlabeled }:dir { search getattr mounton };` and
-  `allow pc_containerd { vfat sdcardfs fuse unlabeled }:filesystem { getattr unmount };` for `open_tree` and
-  the lazy detach of the clones, whichever types the volumes have.
-- `allow pc_containerd tmpfs:dir { search add_name remove_name write mounton };` for the container's `/media`
-  (`move_mount` onto it, the folders and their removal).
-- `allow pc_containerd self:cap_userns { sys_admin setgid setuid };` for the id-mapping user namespace and the
-  `setns` of the child, and read of `/proc/<init>/mountinfo` and `/proc/<init>/ns/mnt` of the container's
-  processes (`allow pc_containerd <the containers' domain>:process ptrace` and `dir`/`file` read of that
-  domain's proc entries), which `exec` already needs for the other namespaces.
-- With the containers in a domain of their own, `allow <that domain> { vfat sdcardfs fuse unlabeled }:{ dir file } { open read write create unlink rename getattr setattr ... }`
-  (the access to the files on the drives), and none of those types may be in the neverallows of `app_neverallows`
-  or `coredomain` for it.
+Still refused under enforcing, by neverallows the fork does not touch:
 
-The USB devices and drives (see USB devices and drives) add, as `allow` rules in `pc_containerd.te` (none is in an
-AOSP neverallow): `search` and `getattr` on the folders of `usb_device`, `block_device` and `vold_device`, `getattr` on
-`/dev/bus/usb/*` (`usb_device`), on `/dev/block/sdX` (`block_device`) and on vold's nodes (`vold_device`), which is all
-`open_tree` of a node needs; the netlink socket of kernel uevents (`netlink_kobject_uevent_socket`); and the marker
-file in `/data/linux` (`pc_linux_data_file`). An enforcing build also needs `mounton` on the container's tmpfs files
-and folders, `lock` on `/data/linux`, `watch` on the marker, read of sysfs (`/sys/bus/usb/devices`, `/sys/block`)
-and, to read a partition table again, `open` and `ioctl` (`BLKRRPART`) on `block_device` and `vold_device` nodes,
-which `domain.te` forbids to every domain but init, kernel and recovery: that watcher needs a domain of its own that is
-not a coredomain. The app's side (`MOUNT_UNMOUNT_FILESYSTEMS`) is a privileged permission of the platform-signed
-priv-app; `system_app` already has the binder call into vold.
+- `mknod`, even inside a container's user namespace: device nodes only come from the host as id-mapped mounts.
+- POSIX message queues: `mqueue` has no label, and only init may create files with none.
+- Mounts over `/proc` paths inside a container (`proc_type` `mounton`, init only).
+
 
 ## Kernel
 

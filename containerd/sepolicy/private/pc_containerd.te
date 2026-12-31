@@ -1,13 +1,21 @@
-# pc-containerd: makes namespaces, mounts and pivots into container root file systems, enters them with
-# setns, moves processes between cgroups. The domain is permissive (the whole device is permissive for
-# now), so it needs no allow rules yet.
+# pc-containerd: the Linux containers' runtime. It makes their namespaces (user, mount, pid, uts, ipc, cgroup; the
+# host's network), mounts and pivots into their root file systems under /data/linux, enters them with setns, moves
+# processes between cgroups, gives them device nodes and the person's storage through id-mapped mounts, and serves the
+# terminal, the compositor and the app of every user. Every program it starts in a container (systemd or pc-init,
+# shells, package managers, Xwayland, the user's programs) runs in this domain too: they are files of the container's
+# root file system (pc_linux_data_file), and only an exec_type may be a domain's entrypoint.
+# Enforcing. Mounting file systems, sys_ptrace on the containers' processes, dac_override, setfcap, SysV IPC, /dev/kvm
+# and netd's service are its system/sepolicy exception (pc_container_runtime).
 type pc_containerd, domain, coredomain;
 type pc_containerd_exec, system_file_type, exec_type, file_type;
 type pc_containerd_socket, file_type, coredomain_socket, mlstrustedobject;
 type pc_linux_data_file, file_type, data_file_type, core_data_file_type;
 type pc_wayland_data_file, file_type, data_file_type, core_data_file_type, mlstrustedobject;
 init_daemon_domain(pc_containerd)
-permissive pc_containerd;
+typeattribute pc_containerd pc_container_runtime;
+# The person's storage of every user (/data/media/<user>) and the external volumes are shared with the containers of
+# that user, whatever the MLS categories of a folder in there.
+typeattribute pc_containerd mlstrustedsubject;
 
 # The system app (PcTerminal, the compositor) of any user talks to the socket.
 unix_socket_connect(system_app, pc_containerd, pc_containerd)
@@ -50,35 +58,183 @@ allow pc_containerd self:capability { chown fowner };
 # device node's mount, of the input devices' event and joystick nodes and of the KVM device, and the sysfs
 # folders that say which input devices are game controllers. The uevents of the input subsystem wake the watcher.
 allow pc_containerd { input_device kvm_device }:dir { search getattr };
-# /dev/kvm is crosvm's alone (crosvm.te neverallow): its getattr runs while SELinux is permissive.
+# /dev/kvm is crosvm's (crosvm.te neverallow); pc_container_runtime is excepted.
 allow pc_containerd input_device:chr_file getattr;
 # The opt-in /dev/uinput (uhid_device) and /dev/tun (tun_device), and the serial ports (usb_serial_device) and HID raw
 # nodes (hidraw_device) of a shared USB device, cloned the same way. AOSP's neverallows on these name only untrusted
-# apps. /dev/kfd has no label of its own (device): its getattr runs while SELinux is permissive.
+# apps. /dev/kfd is pc_kfd_device (device tree).
 allow pc_containerd { uhid_device tun_device usb_serial_device hidraw_device }:chr_file getattr;
 
 # Screen casts (PcWayland's BRIDGE.md, "The cast socket"): PcWayland (system_app) sends pc-portal one end of a
 # SOCK_SEQPACKET socketpair it made, which pc-screencast then reads and writes, and sends on it the dmabufs of the
 # gralloc's buffers (made by the allocator service), which pc-screencast hands to PipeWire, maps and syncs
 # (DMA_BUF_IOCTL_SYNC) for the copy fallback. The container processes run in pc_containerd. Not in an AOSP
-# neverallow. Still to check once enforcing: the label of the dmabuf files themselves (read, map and ioctl on
-# them), which depends on the kernel's and the allocator's labelling.
+# neverallow. The dmabufs themselves are private inodes (alloc_anon_inode), which SELinux does not check: fd use is
+# what it takes.
 allow pc_containerd system_app:fd use;
 allow pc_containerd system_app:unix_stream_socket { read write getattr getopt setopt shutdown };
 allow pc_containerd hal_graphics_allocator:fd use;
 
-# TODO enforcing. What the service does that AOSP's neverallows forbid to a coredomain or that needs new
-# rules (README, "SELinux"):
-#   mounting proc, sysfs, tmpfs, devpts, mqueue, cgroup2 and bind mounts below /data/linux (domain.te:
-#   mount on labeled file systems), pivot_root, unshare/setns of user namespaces (cap_userns), open_tree
-#   and mount_setattr on /data/media (media_rw_data_file), writing /sys/fs/cgroup, and running the
-#   containers' programs, which then run in pc_containerd: they need a domain of their own
-#   (a type_transition on exec from pc_linux_data_file) that is not a coredomain.
-#   watch_apps (appwatch.c): `watch` (inotify) on the applications/ folders below /data/linux (pc_linux_data_file) and
-#   in the person's storage (media_rw_data_file), and on their parents while they are missing.
-#   the device nodes: `lock` on /data/linux (flock) and `watch` (inotify) on the marker file, `mounton` on the container's tmpfs files and folders (it makes /dev/bus/usb/BBB/DDD and
-#   /dev/sdX there), read of sysfs (/sys/bus/usb/devices, /sys/block) and, to read a disk's partition table again
-#   (BLKRRPART) and watch it with inotify, open and ioctl on block_device and vold_device blk_files, which
-#   domain.te forbids to every domain but init, kernel and recovery (neverallow ... block_device:blk_file
-#   { open read write }): the watcher needs a domain of its own that is not a coredomain, or a relabel of the
-#   disks it reads.
+
+# Its socket (made by init) and one fork per client; SCM_RIGHTS both ways: pseudo-terminal masters and icon files to
+# the app, pipes and files for backups and imports from it (ParcelFileDescriptor pipes, the app's files, the person's).
+allow pc_containerd pc_containerd_socket:sock_file rw_file_perms;
+allow pc_containerd self:unix_stream_socket { create_stream_socket_perms connectto accept listen };
+allow pc_containerd self:unix_dgram_socket { create_socket_perms sendto };
+allow pc_containerd self:seqpacket_socket create_socket_perms;
+allow pc_containerd system_app:fifo_file rw_file_perms;
+allow pc_containerd { system_app_data_file media_rw_data_file fuse }:file { getattr read write append map lock };
+allow system_app pc_linux_data_file:file { getattr read map };
+
+# Who may ask: the uid of the connecting app, rooted debugging for the Android shell (ro.build.type,
+# /data/adbroot/enabled, /data/system/users/<id>.xml) and the storage owner (/data/system/packages.list).
+get_prop(pc_containerd, build_prop)
+allow pc_containerd system_data_file:dir r_dir_perms;
+allow pc_containerd system_data_file:file r_file_perms;
+allow pc_containerd packages_list_file:file r_file_perms;
+allow pc_containerd adbroot_data_file:dir search;
+allow pc_containerd adbroot_data_file:file r_file_perms;
+
+# The containers' processes, run by the daemon and among themselves: signals, pidfds, /proc/<pid> of each (ns,
+# mountinfo, status, uid_map and gid_map, oom_score_adj, root), ptrace for debuggers, JIT code (execmem: browsers,
+# Java, Node), the containers' user namespaces with the capabilities a Linux system's root uses inside them. No
+# mknod (domain.te neverallow): device nodes come from the host as id-mapped mounts.
+allow pc_containerd self:process {
+  fork sigchld sigkill sigstop signull signal ptrace getsched setsched getsession getpgid setpgid getcap setcap
+  getattr setrlimit execmem setexec
+};
+allow pc_containerd self:dir r_dir_perms;
+allow pc_containerd self:file rw_file_perms;
+allow pc_containerd self:lnk_file read;
+allow pc_containerd self:user_namespace create;
+allow pc_containerd self:capability {
+  sys_admin sys_chroot sys_ptrace sys_resource chown fowner fsetid dac_override dac_read_search setuid setgid
+  setpcap kill setfcap sys_nice
+};
+allow pc_containerd self:cap_userns {
+  sys_admin sys_chroot sys_ptrace sys_resource chown fowner fsetid dac_override dac_read_search setuid setgid
+  setpcap kill setfcap sys_nice net_bind_service ipc_lock ipc_owner lease audit_write
+};
+# SysV IPC inside each container's own IPC namespace (Xwayland's MIT-SHM, databases).
+allow pc_containerd self:shm { create destroy getattr setattr read write associate unix_read unix_write lock };
+allow pc_containerd self:sem { create destroy getattr setattr read write associate unix_read unix_write };
+allow pc_containerd self:msgq { create destroy getattr setattr read write associate unix_read unix_write enqueue };
+allow pc_containerd self:msg { send receive };
+allow pc_containerd self:key { create search read write view link setattr };
+
+# Each container's file systems (mounts.c, src/sysops_linux.c): the root file system bound on itself and remounted
+# (setuid allowed, nodev), proc, the host's /sys bound and remounted read-only, cgroup2, tmpfs for /dev, /dev/shm,
+# /run and /media, devpts (newinstance), mqueue (unlabeled), and the binds (the compositor's folder,
+# /system_ext/pc-x11, the fonts, the person's storage, the external volumes, devices). Mount propagation of / (private)
+# and the pivot. FUSE file systems the containers' programs mount themselves (Flatpak, AppImage, sshfs).
+allow pc_containerd { labeledfs proc sysfs cgroup_v2 tmpfs devpts unlabeled fuse }:filesystem { mount remount unmount };
+allow pc_containerd rootfs:dir mounton;
+allow pc_containerd { pc_linux_data_file tmpfs }:{ dir file chr_file blk_file } mounton;
+allow pc_containerd pc_wayland_data_file:dir mounton;
+
+# The containers' root file systems and the daemon's files in /data/linux: everything a Linux system does with its
+# own files (tar extraction, package managers, the user's programs) and runs from there; the flock on /data/linux, the
+# marker file's inotify, the applications/ folders the app watches.
+allow pc_containerd pc_linux_data_file:dir { create_dir_perms watch watch_reads };
+allow pc_containerd pc_linux_data_file:{ file lnk_file fifo_file sock_file } { create_file_perms watch watch_reads };
+allow pc_containerd pc_linux_data_file:file { execute execute_no_trans map };
+allow pc_containerd pc_linux_data_file:sock_file write;
+# The same in the containers' tmpfs (/dev, /dev/shm, /run, /media) and devpts.
+allow pc_containerd tmpfs:dir create_dir_perms;
+allow pc_containerd tmpfs:{ file lnk_file fifo_file sock_file } create_file_perms;
+allow pc_containerd tmpfs:file { execute execute_no_trans map };
+allow pc_containerd devpts:dir r_dir_perms;
+allow pc_containerd devpts:chr_file rw_file_perms;
+# Pseudo-terminals: the host's /dev/ptmx and each container's own devpts ptmx (TIOCSPTLCK, TIOCGPTN, TIOCGPTPEER
+# _IO('T', 0x41)), the terminals of the containers' shells.
+allowxperm pc_containerd devpts:chr_file ioctl { unpriv_tty_ioctls TIOCSPTLCK TIOCGPTN 0x5441 TIOCNOTTY TIOCGSID FIONREAD };
+# A file's ioctls are limited to the ones listed (domain.te allowxperm): those of the Linux tools on their files and
+# folders (flags, extents, the terminal check, and FICLONE, FICLONERANGE and FIDEDUPERANGE, which have no names in
+# ioctl_defines: _IOW(0x94, 9, int), _IOW(0x94, 13, struct file_clone_range), _IOWR(0x94, 54, struct
+# file_dedupe_range)).
+define(`pc_container_file_ioctls', `{
+  FIOCLEX FIONCLEX FIONREAD TCGETS FS_IOC_GETFLAGS FS_IOC_SETFLAGS FS_IOC_GETVERSION FS_IOC_FIEMAP
+  FS_IOC_FSGETXATTR 0x40049409 0x4020940d 0xc0189436
+}')
+allowxperm pc_containerd { pc_linux_data_file tmpfs media_rw_data_file pc_disks_media_file sdcard_type fuse }:{ dir file } ioctl pc_container_file_ioctls;
+
+# cgroups (cgroup.c): /sys/fs/cgroup/pc-containers and one group per container, delegated to the container's root
+# for its systemd (chown of the group and its cgroup.procs, cgroup.subtree_control, cgroup.threads), the limits and
+# the statistics.
+allow pc_containerd cgroup_v2:dir { create_dir_perms setattr };
+allow pc_containerd cgroup_v2:file { rw_file_perms setattr };
+
+# /proc and /sys as a Linux system reads them (the containers see the host's): everything but proc_security
+# (domain.te neverallow); oom_score_adj and the id maps are self (above).
+r_dir_file(pc_containerd, { proc_type -proc_security })
+r_dir_file(pc_containerd, sysfs_type)
+
+# The compositor's Wayland socket, audio pipes and screen cast socket (PcWayland, system_app), shared with the
+# containers through /run/pc-wayland; the X11 bundle and the fonts (read and run from /system and /system_ext).
+allow pc_containerd pc_wayland_data_file:{ fifo_file file } { create_file_perms };
+allow pc_containerd pc_wayland_data_file:sock_file write;
+allow pc_containerd pc_wayland_data_file:dir { remove_name rmdir };
+allow pc_containerd system_app:unix_stream_socket connectto;
+allow pc_containerd system_file:file execute_no_trans;
+
+# The person's storage (open_tree of /data/media/<user> or the container's own home there, an id-mapped mount) and
+# the external volumes (/mnt/media_rw/<name>), read and written by the containers' programs.
+allow pc_containerd mnt_media_rw_file:dir r_dir_perms;
+allow pc_containerd media_rw_data_file:dir { create_dir_perms watch watch_reads };
+# The lazy detach of a volume's clone when it goes away.
+allow pc_containerd { sdcard_type unlabeled pc_disks_media_file }:filesystem unmount;
+allow pc_containerd media_rw_data_file:{ file lnk_file } { create_file_perms watch watch_reads };
+allow pc_containerd sdcard_type:dir { create_dir_perms watch watch_reads };
+allow pc_containerd sdcard_type:{ file lnk_file } create_file_perms;
+# Disks' mounts (PcDisks, pc_disks_media_file) reach the containers as external volumes too.
+allow pc_containerd pc_disks_media_file:dir { create_dir_perms watch watch_reads };
+allow pc_containerd pc_disks_media_file:{ file lnk_file } create_file_perms;
+allow pc_containerd fuse:dir create_dir_perms;
+allow pc_containerd fuse:{ file lnk_file } create_file_perms;
+
+# Devices given to the containers (hostdev.c, nodes.c): the watcher's getattr above, the BLKRRPART it asks of a USB
+# disk after a container wrote its partition table, and the containers' programs opening them (GPU, sound, input,
+# game controllers, serial, HID raw, cameras, /dev/kvm, /dev/kfd, /dev/uinput, /dev/net/tun, /dev/fuse, USB devices
+# and disks).
+allow pc_containerd pc_disk_block_device:blk_file { rw_file_perms ioctl lock };
+allowxperm pc_containerd pc_disk_block_device:blk_file ioctl {
+  BLKRRPART BLKGETSIZE BLKGETSIZE64 BLKSSZGET BLKPBSZGET BLKBSZGET BLKIOMIN BLKIOOPT BLKALIGNOFF BLKROGET BLKFLSBUF
+  BLKDISCARD BLKZEROOUT HDIO_GETGEO BLKPG SG_IO
+};
+allow pc_containerd { gpu_device audio_device video_device input_device hidraw_device usb_serial_device uhid_device
+  tun_device fuse_device kvm_device pc_kfd_device owntty_device }:chr_file { rw_file_perms ioctl map };
+allow pc_containerd usb_device:chr_file { rw_file_perms ioctl };
+allow pc_containerd { gpu_device audio_device input_device usb_device }:dir r_dir_perms;
+allowxperm pc_containerd tun_device:chr_file ioctl {
+  FIOCLEX FIONCLEX TUNGETFEATURES TUNGETIFF TUNSETIFF TUNSETPERSIST TUNSETOWNER TUNSETGROUP TUNSETLINK
+  TUNSETOFFLOAD TUNSETVNETHDRSZ TUNSETQUEUE
+};
+allow pc_containerd self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;
+
+# The host's network, shared with the containers: their servers (sshd for Antigravity, the user's) and clients, ping,
+# routes and addresses read through netlink.
+allow pc_containerd self:{ tcp_socket udp_socket } { create_socket_perms listen accept };
+allow pc_containerd port_type:{ tcp_socket udp_socket } name_bind;
+allow pc_containerd node_type:{ tcp_socket udp_socket } node_bind;
+allow pc_containerd self:icmp_socket create_socket_perms;
+allow pc_containerd self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_read };
+allow pc_containerd self:netlink_generic_socket create_socket_perms_no_ioctl;
+
+# The VPN for the containers (sysops_net.c): ndc network users add|remove asks netd (INetd) to route the containers'
+# uids; ndc runs in this domain. Finding netd's service is pc_container_runtime's exception (netd.te).
+binder_use(pc_containerd)
+binder_call(pc_containerd, netd)
+allow pc_containerd netd_service:service_manager find;
+
+# The Android shell of a terminal (run_android_shell): /proc/thread-self/attr/exec, then /system/bin/sh as shell, or
+# as su while rooted debugging is on (userdebug and eng builds; su is permissive there in AOSP).
+allow pc_containerd shell_exec:file rx_file_perms;
+allow pc_containerd shell:process transition;
+allow shell pc_containerd:fd use;
+allow shell pc_containerd:process sigchld;
+userdebug_or_eng(`
+  allow pc_containerd su:process transition;
+  allow su shell_exec:file entrypoint;
+  allow su pc_containerd:fd use;
+  allow su pc_containerd:process sigchld;
+')
