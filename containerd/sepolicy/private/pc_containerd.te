@@ -19,6 +19,14 @@ unix_socket_connect(system_app, pc_containerd, pc_containerd)
 allow system_app pc_wayland_data_file:dir { search getattr open read watch write add_name remove_name };
 allow system_app pc_wayland_data_file:fifo_file { create getattr setattr open read write ioctl unlink };
 
+# The compositor's own Wayland socket in the same folder (PcWayland, wayland-0 and its lock file), which the containers'
+# programs connect to.
+allow system_app pc_wayland_data_file:file { create getattr setattr open read write lock unlink };
+allow system_app pc_wayland_data_file:sock_file { create getattr setattr unlink write };
+
+# The terminal of a container: pc-containerd opens the pseudo-terminal and hands PcTerminal its master (/dev/pts/ptmx).
+allow system_app pc_containerd:fd use;
+
 # USB devices and disks given to the containers (README, "USB devices and drives"). Clone of a device node's
 # mount (open_tree, which only needs getattr on the node and its folders), kernel uevents of the watcher, and the
 # marker file that tells the watcher a container's nodes changed. None of these is in an AOSP neverallow.
