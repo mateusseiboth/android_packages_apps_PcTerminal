@@ -886,8 +886,40 @@ static int linux_exec_in(const struct sys_env *env, const struct exec_spec *spec
 #define SHELL_PROGRAM "/system/bin/sh"
 #define SHELL_HOME "/data/local/tmp"
 #define AID_SHELL 2000
+#define AID_EVERYBODY 9997
+#define PER_USER_RANGE 100000
 #define ROOT_DEBUGGING_STATE "/data/adbroot/enabled"
 static const gid_t SHELL_GROUPS[] = { 1004, 1007, 1011, 1015, 1028, 1078, 1079, 3001, 3002, 3003, 3006, 3009, 3011 };
+#define SHELL_GROUP_COUNT (sizeof SHELL_GROUPS / sizeof *SHELL_GROUPS)
+
+/* The storage of the terminal's user at /sdcard and /storage/emulated/<user>, as that user's apps have it (issue
+ * #744). The daemon lives in init's mount namespace, where /storage is /mnt/user/0 (init.rc): with the headless
+ * system user the person is user 10 or later, and user 0's MediaProvider refuses their paths, so the shell and su
+ * started from it (ours, KernelSU, both keep the caller's namespace) saw an empty /sdcard and "Permission denied" on
+ * /storage/emulated/10. A mount namespace of the shell's own, a slave of init's so volumes added later still show
+ * up, with /mnt/user/<user> bound on /storage: what the zygote does for an app (MountEmulatedStorage). User 0
+ * already has it. A failure leaves the shell with init's view, as before. */
+static void enter_user_storage(unsigned user)
+{
+	char source[32];
+	if (!user || geteuid() != 0)
+		return;
+	snprintf(source, sizeof source, "/mnt/user/%u", user);
+	if (unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) ||
+	    mount(source, "/storage", NULL, MS_BIND | MS_REC, NULL))
+		errno = 0;
+}
+
+/* adbd's groups, and for another user that user's everybody group: /mnt/user/<user> is 0710 root:everybody, which
+ * the shell user needs to reach that user's storage (user 0's gives the shell user the owner bit instead). */
+static size_t build_shell_groups(unsigned user, gid_t *groups)
+{
+	size_t n = SHELL_GROUP_COUNT;
+	memcpy(groups, SHELL_GROUPS, sizeof SHELL_GROUPS);
+	if (user)
+		groups[n++] = (gid_t)(user * PER_USER_RANGE + AID_EVERYBODY);
+	return n;
+}
 
 /* Rooted debugging's own state, which only its root service (adb_root) writes, and not
  * service.adb.root: adbd sets that only for an adb root from another computer, and the shell user can
@@ -1144,8 +1176,10 @@ static int set_exec_domain(const char *context)
 }
 
 /* 1 for a root shell; 0 for the shell user. A root shell only in the su domain: never root in another. */
-static int enter_shell_user(int status, int root_allowed)
+static int enter_shell_user(unsigned user, int status, int root_allowed)
 {
+	gid_t groups[SHELL_GROUP_COUNT + 1];
+	size_t group_count = build_shell_groups(user, groups);
 	if (root_allowed) {
 		if (!set_exec_domain("u:r:su:s0"))
 			return 1;
@@ -1154,14 +1188,14 @@ static int enter_shell_user(int status, int root_allowed)
 	/* Refused without SELinux or without the policy: the shell still runs, in the daemon's domain. */
 	if (set_exec_domain("u:r:shell:s0"))
 		errno = 0;
-	if (setgroups(sizeof SHELL_GROUPS / sizeof *SHELL_GROUPS, SHELL_GROUPS) && geteuid() == 0)
+	if (setgroups(group_count, groups) && geteuid() == 0)
 		fail_exit(status, "setgroups", 127);
 	if (geteuid() == 0 && (setresgid(AID_SHELL, AID_SHELL, AID_SHELL) || setresuid(AID_SHELL, AID_SHELL, AID_SHELL)))
 		fail_exit(status, "setuid", 127);
 	return 0;
 }
 
-static void run_android_shell(int slave, int status, int root_allowed)
+static void run_android_shell(unsigned user, int slave, int status, int root_allowed)
 {
 	sigset_t none;
 	sigemptyset(&none);
@@ -1173,7 +1207,8 @@ static void run_android_shell(int slave, int status, int root_allowed)
 	for (int fd = 0; fd < 3; fd++)
 		dup2(slave, fd);
 	syscall(SYS_close_range, 3, ~0U, CLOSE_RANGE_CLOEXEC);
-	int root = enter_shell_user(status, root_allowed);
+	enter_user_storage(user);
+	int root = enter_shell_user(user, status, root_allowed);
 	if (chdir(SHELL_HOME) && chdir("/"))
 		errno = 0;
 	setenv("HOME", SHELL_HOME, 1);
@@ -1188,11 +1223,11 @@ static void run_android_shell(int slave, int status, int root_allowed)
 }
 
 /* The shell's parent leaves right away, so the shell is init's child and never a zombie of this process. */
-static void run_shell_parent(int slave, int status, int report, int root_allowed)
+static void run_shell_parent(unsigned user, int slave, int status, int report, int root_allowed)
 {
 	pid_t pid = fork();
 	if (pid == 0)
-		run_android_shell(slave, status, root_allowed);
+		run_android_shell(user, slave, status, root_allowed);
 	write_all(report, &pid, sizeof pid);
 	_exit(0);
 }
@@ -1232,7 +1267,7 @@ static int linux_android_shell(const struct sys_env *env, unsigned user, int row
 	}
 	pid_t child = fork();
 	if (child == 0)
-		run_shell_parent(slave, status[1], report[1], root_allowed);
+		run_shell_parent(user, slave, status[1], report[1], root_allowed);
 	close(status[1]), close(report[1]), close(slave);
 	pid_t shell = -1;
 	int failed = child < 0 || read_all(report[0], &shell, sizeof shell);

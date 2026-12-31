@@ -30,7 +30,8 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   only), install sound and graphics and delete. While the page is open it shows each running container's memory, CPU, processes and disk.
 - **Android shell** (the PC's administrators only): a shell on Android itself, as `adb shell` gives it: the
   `shell` user with adbd's groups. With **Rooted debugging** on in Developer options it opens as root (the su
-  domain), as `adb shell` does after `adb root`; the system has no `su`. For a PC without a network
+  domain), as `adb shell` does after `adb root`; the system has no `su`. `/sdcard` is the storage of the
+  terminal's own Android user, as its apps see it, also for `su` started from the shell. For a PC without a network
   or a second computer for adb, and for apps such as Termux that do not run in the desktop's Android user.
 - **Linux browser** (Settings, off by default): links that Android apps open (http and https) open in a browser in a
   container, Google Chrome or Firefox in Ubuntu for example (below, "Linux browser").
