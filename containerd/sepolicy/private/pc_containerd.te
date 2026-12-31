@@ -158,6 +158,8 @@ allow pc_containerd pc_wayland_data_file:dir mounton;
 allow pc_containerd pc_linux_data_file:dir { create_dir_perms watch watch_reads };
 allow pc_containerd pc_linux_data_file:{ file lnk_file fifo_file sock_file } { create_file_perms watch watch_reads };
 allow pc_containerd pc_linux_data_file:file { execute execute_no_trans map };
+# Hard links (apk's triggers, package managers, git): create_file_perms has no link.
+allow pc_containerd { pc_linux_data_file pc_containerd_tmpfs }:file link;
 allow pc_containerd pc_linux_data_file:sock_file write;
 # Device nodes: a container cannot make a real one (the kernel wants CAP_MKNOD in the host's user namespace, which the
 # daemon does not have here either: no mknod capability, domain.te neverallow). The one it can make is overlayfs' whiteout,
