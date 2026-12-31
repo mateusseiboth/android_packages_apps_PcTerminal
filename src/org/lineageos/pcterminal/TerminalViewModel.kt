@@ -127,6 +127,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         val result = DaemonConnection.withClient { it.list() }
         val containers = result.valueOrNull() ?: return state.update { it.copy(page = Page.PICKER, error = ContainerError.UNREACHABLE) }
         state.update { it.copy(containers = containers) }
+        followAndroidScreenReader()
         // Always the containers page, also with one container or none: the Android shell is there; or the page a
         // notification asked for.
         openPage(requestedPage ?: Page.PICKER)
@@ -438,6 +439,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     /** One switch of the Devices or Settings page; the network follows the VPN switch at once. */
     fun setFeatures(update: FeaturesUpdate) {
+        if (update.isScreenReader != null) ScreenReaderFollower.markChosen(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
             val result = DaemonConnection.withClient { it.features(update) }
             result.valueOrNull()?.let { features -> state.update { it.copy(features = features) } }
@@ -544,6 +546,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     fun install(image: DistroImage, name: String, isOwnHome: Boolean = false) {
         state.update { it.copy(install = InstallState.Running(name, null)) }
         viewModelScope.launch(Dispatchers.IO) {
+            // Before the container exists, so its first start already installs the screen reader.
+            followAndroidScreenReader()
             val outcome = installer.install(image, name, userName, isOwnHome) { step ->
                 state.update { it.copy(install = InstallState.Running(name, step)) }
             }
@@ -586,6 +590,11 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onInstallFailureShown() = state.update { it.copy(install = null) }
+
+    /** TalkBack is on: the Linux apps get a screen reader too, unless the person already set that switch. */
+    private fun followAndroidScreenReader() {
+        ScreenReaderFollower.follow(getApplication())?.let { features -> state.update { it.copy(features = features) } }
+    }
 
     fun isRunning(name: String) = state.value.containers.any { it.name == name && it.state == ContainerState.RUNNING }
 

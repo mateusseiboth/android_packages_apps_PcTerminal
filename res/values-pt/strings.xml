@@ -108,7 +108,8 @@
     <string name="feature_kvm">KVM para emuladores e máquinas virtuais</string>
     <string name="feature_kvm_missing">Este PC não tem KVM.</string>
     <string name="feature_vpn">Contêineres usam a VPN</string>
-    <string name="feature_screen_reader">Iniciar o Orca com cada contêiner</string>
+    <string name="feature_screen_reader">Leitor de tela para apps Linux</string>
+    <string name="feature_screen_reader_hint">Instala o Orca e o eSpeak NG nos seus contêineres e inicia o Orca com eles. Liga sozinho quando o TalkBack está ligado.</string>
 
     <string name="action_settings">Configurações</string>
     <string name="settings_title">Configurações</string>

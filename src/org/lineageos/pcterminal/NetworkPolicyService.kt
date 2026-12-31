@@ -51,6 +51,8 @@ class NetworkPolicyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (watch?.isActive != true) watch = scope.launch { watchContainers() }
+        // Containers started from a launcher entry, without the Terminal, get the screen reader too while TalkBack is on.
+        scope.launch { ScreenReaderFollower.follow(this@NetworkPolicyService) }
         return START_STICKY
     }
 

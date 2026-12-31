@@ -60,8 +60,27 @@ fun SettingsPage(ui: TerminalUi, viewModel: TerminalViewModel) {
                 }
             }
         }
+        ui.features?.let { features -> item { ScreenReaderCard(features.isScreenReader, viewModel) } }
         item { LinuxBrowserCard(ui.containers) }
         item { AntigravityCard(ui, viewModel) }
+    }
+}
+
+/** Orca and eSpeak NG in the containers (README, "Screen reader"); off by default, on by itself while TalkBack is on. */
+@Composable
+private fun ScreenReaderCard(isOn: Boolean, viewModel: TerminalViewModel) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.feature_screen_reader), Modifier.weight(1f))
+                Switch(checked = isOn, onCheckedChange = { viewModel.setFeatures(FeaturesUpdate(isScreenReader = it)) })
+            }
+            Text(
+                stringResource(R.string.feature_screen_reader_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

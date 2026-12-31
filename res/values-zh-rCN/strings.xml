@@ -108,7 +108,8 @@
     <string name="feature_kvm">为模拟器和虚拟机启用 KVM</string>
     <string name="feature_kvm_missing">此电脑不支持 KVM。</string>
     <string name="feature_vpn">容器使用 VPN</string>
-    <string name="feature_screen_reader">随每个容器启动 Orca 屏幕阅读器</string>
+    <string name="feature_screen_reader">Linux 应用的屏幕阅读器</string>
+    <string name="feature_screen_reader_hint">在你的容器中安装 Orca 和 eSpeak NG，并随容器启动 Orca。开启 TalkBack 时会自动打开。</string>
 
     <string name="action_settings">设置</string>
     <string name="settings_title">设置</string>

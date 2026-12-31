@@ -32,6 +32,10 @@ the same protocol (`list`, `exec`, `apps`, `icon`).
   `shell` user with adbd's groups. With **Rooted debugging** on in Developer options it opens as root (the su
   domain), as `adb shell` does after `adb root`; the system has no `su`. For a PC without a network
   or a second computer for adb, and for apps such as Termux that do not run in the desktop's Android user.
+- **Screen reader for Linux apps** (Settings, off by default): TalkBack does not read the windows of Linux apps, so
+  every container installs the Orca screen reader with eSpeak NG and starts Orca with its session (below, "Screen
+  reader"). It turns on by itself when TalkBack or another screen reader is on in Android and the switch was never
+  set (#34).
 - **Linux browser** (Settings, off by default): links that Android apps open (http and https) open in a browser in a
   container, Google Chrome or Firefox in Ubuntu for example (below, "Linux browser").
 - **USB devices and drives**: the USB button (or **USB devices** on the first page) lists what is plugged in. Share
@@ -180,12 +184,14 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | Android's language (as root, when missing) | `localedef -i <ll_CC> -f UTF-8 <ll_CC>.UTF-8`, when glibc lacks the locale and has its sources | `glibc-locale-source` (rarely installed: else C.UTF-8) / `locales` / `glibc` |
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
 | sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo` or its `base-packages.done` lacks the stamp of today's list, at most once per start | the package manager and a network |
+| screen reader packages (as root, while the screen reader switch is on, until they are in) | `sh -c` with the distribution's screen reader script (below, "Screen reader"), once the sound and graphics packages are done and while `/var/lib/pc-containerd/screen-reader.done` lacks the stamp of today's list, at most once per start | the package manager and a network |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
 | cameras | `/run/pc-x11/bin/pc-camera`, Android's cameras as PipeWire camera nodes (PcWayland's `x11/pc-camera`; it waits for PipeWire and the bridge, and logs to `/var/tmp/pc-camera.log`) | nothing: the X11 bundle, and PipeWire for apps to see them |
 | Android's sound devices | `/run/pc-x11/bin/pc-audio`, Android's outputs and inputs as PipeWire sinks and sources (PcWayland's `x11/pc-audio`). pc-portal starts it itself with its log, so this piece is skipped while the portal is starting in the same round; it starts pc-audio only when the portal already ran without it (it ended, or the portal left because another one serves the bus) or the bundle has no portal. A second pc-audio finds its lock taken and ends | nothing: the X11 bundle, and PipeWire |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
 | X11, without the bundle | `xwayland-satellite :0` | `xwayland-satellite`, `xorg-x11-server-Xwayland` / `xwayland` and a built satellite / `xwayland-satellite`, `xorg-xwayland` |
 | system tray of old X11 apps | `/run/pc-x11/bin/pc-tray-x11`, the XEmbed tray of display `:0` | nothing: the X11 bundle |
+| screen reader (while the switch is on) | `sh -c` that waits for Orca (while its packages go in), the session bus and `pipewire-pulse`, sets GSettings' `screen-reader-enabled` and `toolkit-accessibility`, and runs `orca` (log: `/var/tmp/pc-orca.log`). Started after the sound, under a lock in `/run/user/1000` that Orca keeps, so a second start never runs two | `orca`, `speech-dispatcher`, `espeak-ng` (the screen reader packages) |
 
 - **Sound.** Each container has its own pair of FIFOs, which the daemon makes before every start (`src/audio.c`):
   `/run/pc-wayland/audio/<name>.out` and `<name>.in` (`/data/misc/pc-wayland/<user>/audio/` on Android; 0666, owned
@@ -691,7 +697,7 @@ in every container) and starts a stopped container before it shares.
 ### Gamepads, KVM and the VPN
 
 Switches per Android user, all on by default but the screen reader, kept in `/data/linux/<userId>/features.json` and
-set with the daemon's `features` request (the Devices page of Terminal; PROTOCOL.md). The device switches go together
+set with the daemon's `features` request (the Devices page of Terminal, and Settings for the screen reader; PROTOCOL.md). The device switches go together
 with each container's classes (Devices).
 
 - **Game controllers.** The input devices of the host that have a button from `BTN_JOYSTICK` to the end of
@@ -718,10 +724,40 @@ with each container's classes (Devices).
   (`ui/Accessibility.kt`, `ScreenText`), and speaks changes itself (`ScreenAnnouncer`): typed or erased characters at
   once, the character the cursor passes over, and new output lines once the output pauses 150 ms (at most 40 lines,
   only lines that changed). Nothing is computed while no accessibility service is on.
-- **Screen reader.** Off by default. When on, every container's session starts Orca (a `screen-reader` piece of
-  `session.c`, from the next start or exec; the container needs `orca`, which brings the AT-SPI bus). Orca gets its keys
-  from `org.freedesktop.a11y.KeyboardMonitor`, which PcWayland serves in each container (`x11/pc-a11y`, started by
-  D-Bus), and TalkBack stays quiet over that container's windows (PcWayland's README, "Screen readers").
+- **Screen reader** (#34). "Screen reader for Linux apps" in Terminal's Settings, off by default. When on, every
+  container gets Orca, eSpeak NG and speech-dispatcher from the next start or exec on, and its session starts Orca:
+  - Packages (`basepkgs.c`, `build_screen_reader_script`): the distribution's own names, in the background as
+    root, once the sound and graphics packages are done, queued on their lock, at most once per start (offline, the
+    next start tries again), log `/var/log/pc-screen-reader.log`, and the stamp of the list in
+    `/var/lib/pc-containerd/screen-reader.done`. Debian, Ubuntu: `orca`, `espeak-ng`, `speech-dispatcher`,
+    `speech-dispatcher-espeak-ng` (only recommended, and the install skips recommendations),
+    `speech-dispatcher-audio-plugins`, `python3-speechd`, `at-spi2-core`, `dbus-daemon`, `python3-setproctitle`,
+    `python3-psutil`, `libglib2.0-bin`. Fedora and its family: the same names but the audio plugins and gsettings
+    (in `glib2`). Arch: `orca`, `espeak-ng`, `speech-dispatcher`, `at-spi2-core`, `python-setproctitle`,
+    `python-psutil`. Alpine: `py3-` for the Python ones. openSUSE: `speech-dispatcher-module-espeak` for the
+    voice module. Void: the Arch list with `python3-`. Orca, eSpeak NG and speech-dispatcher must all go in; the
+    rest is tried one by one. Nothing is removed when the switch goes off.
+  - Orca (the `screen-reader` piece of `session.c`, as the user, after the sound): it waits for Orca to be there (up
+    to 30 minutes while the packages go in), for the session bus and `pipewire-pulse`'s socket (30 s), sets GSettings'
+    `org.gnome.desktop.a11y.applications screen-reader-enabled` and `org.gnome.desktop.interface
+    toolkit-accessibility` (AT-SPI's `IsEnabled` follows them), and runs `orca`, logging to `/var/tmp/pc-orca.log`.
+    A lock in `/run/user/1000` that Orca keeps open means a second start or exec never runs a second Orca. Orca
+    starts speech-dispatcher through `python3-speechd`, and speech-dispatcher plays eSpeak NG through
+    `PULSE_SERVER`, so through PipeWire's Android sink like every other app (Sound, above). D-Bus starts the AT-SPI
+    bus (`at-spi-bus-launcher`) when Orca or an app asks for it.
+  - Apps: with the switch on, every exec and the session get `QT_ACCESSIBILITY=1`,
+    `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` (Qt 5 and 6), `ACCESSIBILITY_ENABLED=1` (Chromium, Electron) and
+    `GNOME_ACCESSIBILITY=1` (Firefox) (`runtime.c`), also handed to `systemd --user` in a container with systemd. GTK 3
+    and 4 reach AT-SPI by themselves.
+  - Keys: Orca gets them from `org.freedesktop.a11y.KeyboardMonitor`, which PcWayland serves in each container
+    (`x11/pc-a11y`, started by D-Bus), and TalkBack stays quiet over that container's windows (PcWayland's README,
+    "Screen readers").
+  - Following Android (`ScreenReaderFollower`, `core/.../LinuxScreenReader.kt`): while TalkBack, BackTalk or any
+    spoken-feedback accessibility service is on and the person never set the switch, the app turns it on: before an
+    install (so the new container's first start installs it), when the Terminal opens, and when the network watch
+    starts (at unlock and from PcWayland's launcher entries), so containers made before get it at their next start.
+    Setting the switch by hand, or finding it on already, ends this for good (`linux_screen_reader_chosen` in the
+    `settings` preferences).
 
 ### Network and VPN
 
@@ -991,7 +1027,8 @@ to the front and `AppTask.moveTaskTo` lays it along the top of the display, insi
 
 Settings: the gear button opens the app's own settings (`ui/SettingsPage.kt`), kept in the `settings` shared
 preferences: Shift+Left and Shift+Right as tab keys (`SHIFT_TAB_SHORTCUTS` in `ui/Keys.kt`), and whether programs may
-read the clipboard (below, off by default).
+read the clipboard (below, off by default). It also has the daemon's screen reader switch ("Screen reader for Linux
+apps", see Gamepads, KVM and the VPN).
 
 Operating system commands (`Terminal.OSC_COMMANDS`, payloads in `core/.../terminal/Osc.kt`): 0 and 2 set the title;
 **7** (`file://host/path`, sent by bash's and zsh's prompt helpers, fish and vte.sh) keeps the shell's folder, and a new
@@ -1400,6 +1437,11 @@ This app is part of LineageOS for PCs and builds on:
   [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite): the session the daemon starts inside a
   container runs the distribution's own copies of them. The PipeWire fragment uses only the documented options of
   `libpipewire-module-pipe-tunnel` and `context.exec`; no code or configuration was taken from these projects.
+- [Orca](https://orca.gnome.org) ([GitLab](https://gitlab.gnome.org/GNOME/orca)),
+  [eSpeak NG](https://github.com/espeak-ng/espeak-ng), [Speech Dispatcher](https://freebsoft.org/speechd)
+  ([GitHub](https://github.com/brailcom/speechd)) and [AT-SPI](https://gitlab.gnome.org/GNOME/at-spi2-core): the
+  screen reader the daemon installs and starts in a container is the distribution's own build of them; no code was
+  taken.
 - [glibc](https://www.gnu.org/software/libc/) ([sourceware](https://sourceware.org/git/?p=glibc.git)): the layout of
   `locale-archive`'s header (`locale/locarchive.h`), read to see which locales a container has, and `localedef`, run
   from the distribution. [fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) reads the `conf.d` file
