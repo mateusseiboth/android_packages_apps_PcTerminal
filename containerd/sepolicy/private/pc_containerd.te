@@ -9,10 +9,22 @@
 type pc_containerd, domain, coredomain;
 type pc_containerd_exec, system_file_type, exec_type, file_type;
 type pc_containerd_socket, file_type, coredomain_socket, mlstrustedobject;
-type pc_linux_data_file, file_type, data_file_type, core_data_file_type;
+type pc_linux_data_file, file_type, data_file_type, core_data_file_type, pc_container_file;
+# The memfds and tmpfs files of the containers' programs (Wayland and PipeWire buffers, JIT code, /tmp of a systemd
+# container, /run): their own type rather than plain tmpfs, the only tmpfs files they may run.
+type pc_containerd_tmpfs, file_type, pc_container_file;
 type pc_wayland_data_file, file_type, data_file_type, core_data_file_type, mlstrustedobject;
 init_daemon_domain(pc_containerd)
 typeattribute pc_containerd pc_container_runtime;
+# The host's /sys, as the containers' programs read it (system/sepolicy private/attributes).
+typeattribute pc_containerd pc_hardware_sysfs_reader;
+tmpfs_domain(pc_containerd)
+allow pc_containerd pc_containerd_tmpfs:file { create_file_perms execute execute_no_trans mounton };
+# Wayland clients in a container share their wl_shm pools (memfds) with the compositor, which maps them.
+allow system_app pc_containerd_tmpfs:file { read write getattr map };
+# The other way: the compositor's memfds (the keymap, the dmabuf format table, the cursor; PcWayland native/wl/seat.cc,
+# dmabuf.cc, screencast.cc) are appdomain_tmpfs, which the containers' clients map read-only.
+allow pc_containerd appdomain_tmpfs:file { read getattr map };
 # The person's storage of every user (/data/media/<user>) and the external volumes are shared with the containers of
 # that user, whatever the MLS categories of a folder in there.
 typeattribute pc_containerd mlstrustedsubject;
@@ -81,7 +93,6 @@ allow pc_containerd hal_graphics_allocator:fd use;
 allow pc_containerd pc_containerd_socket:sock_file rw_file_perms;
 allow pc_containerd self:unix_stream_socket { create_stream_socket_perms connectto accept listen };
 allow pc_containerd self:unix_dgram_socket { create_socket_perms sendto };
-allow pc_containerd self:seqpacket_socket create_socket_perms;
 allow pc_containerd system_app:fifo_file rw_file_perms;
 allow pc_containerd { system_app_data_file media_rw_data_file fuse }:file { getattr read write append map lock };
 allow system_app pc_linux_data_file:file { getattr read map };
@@ -142,7 +153,7 @@ allow pc_containerd pc_linux_data_file:sock_file write;
 # The same in the containers' tmpfs (/dev, /dev/shm, /run, /media) and devpts.
 allow pc_containerd tmpfs:dir create_dir_perms;
 allow pc_containerd tmpfs:{ file lnk_file fifo_file sock_file } create_file_perms;
-allow pc_containerd tmpfs:file { execute execute_no_trans map };
+# Files there are pc_containerd_tmpfs (above); plain tmpfs is only the mounts' root folders.
 allow pc_containerd devpts:dir r_dir_perms;
 allow pc_containerd devpts:chr_file rw_file_perms;
 # Pseudo-terminals: the host's /dev/ptmx and each container's own devpts ptmx (TIOCSPTLCK, TIOCGPTN, TIOCGPTPEER
@@ -156,7 +167,7 @@ define(`pc_container_file_ioctls', `{
   FIOCLEX FIONCLEX FIONREAD TCGETS FS_IOC_GETFLAGS FS_IOC_SETFLAGS FS_IOC_GETVERSION FS_IOC_FIEMAP
   FS_IOC_FSGETXATTR 0x40049409 0x4020940d 0xc0189436
 }')
-allowxperm pc_containerd { pc_linux_data_file tmpfs media_rw_data_file pc_disks_media_file sdcard_type fuse }:{ dir file } ioctl pc_container_file_ioctls;
+allowxperm pc_containerd { pc_linux_data_file tmpfs pc_containerd_tmpfs media_rw_data_file pc_disks_media_file sdcard_type fuse }:{ dir file } ioctl pc_container_file_ioctls;
 
 # cgroups (cgroup.c): /sys/fs/cgroup/pc-containers and one group per container, delegated to the container's root
 # for its systemd (chown of the group and its cgroup.procs, cgroup.subtree_control, cgroup.threads), the limits and
@@ -165,9 +176,12 @@ allow pc_containerd cgroup_v2:dir { create_dir_perms setattr };
 allow pc_containerd cgroup_v2:file { rw_file_perms setattr };
 
 # /proc and /sys as a Linux system reads them (the containers see the host's): everything but proc_security
-# (domain.te neverallow); oom_score_adj and the id maps are self (above).
-r_dir_file(pc_containerd, { proc_type -proc_security })
-r_dir_file(pc_containerd, sysfs_type)
+# (domain.te neverallow); oom_score_adj and the id maps are self (above). Plain proc and sysfs files are
+# pc_container_runtime's and pc_hardware_sysfs_reader's exceptions (coredomain.te).
+# proc_kallsyms, the LEDs and the batteries are AOSP's neverallows (domain.te, coredomain.te): their folders only.
+r_dir_file(pc_containerd, { proc_type -proc_security -proc_kallsyms })
+r_dir_file(pc_containerd, { sysfs_type -sysfs_leds -sysfs_batteryinfo })
+allow pc_containerd { sysfs_leds sysfs_batteryinfo }:dir r_dir_perms;
 
 # The compositor's Wayland socket, audio pipes and screen cast socket (PcWayland, system_app), shared with the
 # containers through /run/pc-wayland; the X11 bundle and the fonts (read and run from /system and /system_ext).
