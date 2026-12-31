@@ -135,10 +135,19 @@ allow pc_containerd self:key { create search read write view link setattr };
 
 # Each container's file systems (mounts.c, src/sysops_linux.c): the root file system bound on itself and remounted
 # (setuid allowed, nodev), proc, the host's /sys bound and remounted read-only, cgroup2, tmpfs for /dev, /dev/shm,
-# /run and /media, devpts (newinstance), mqueue (unlabeled), and the binds (the compositor's folder,
-# /system_ext/pc-x11, the fonts, the person's storage, the external volumes, devices). Mount propagation of / (private)
-# and the pivot. FUSE file systems the containers' programs mount themselves (Flatpak, AppImage, sshfs).
-allow pc_containerd { labeledfs proc sysfs cgroup_v2 tmpfs devpts unlabeled fuse }:filesystem { mount remount unmount };
+# /run and /media, devpts (newinstance), mqueue, and the binds (the compositor's folder, /system_ext/pc-x11, the fonts,
+# the person's storage, the external volumes, devices). Mount propagation of / (private) and the pivot. FUSE file
+# systems the containers' programs mount themselves (Flatpak, AppImage, sshfs), overlayfs (labeledfs: Podman, Docker)
+# and the tmpfs and mqueue a container's systemd mounts again. A bind or move_mount checks only mounton on its target;
+# pivot_root has no SELinux check of its own, and the old root's lazy unmount is labeledfs (or, on an initramfs root,
+# a move over rootfs:dir). Nothing unlabeled is mounted: mqueue has its label (fs_use_trans in AOSP's fs_use).
+allow pc_containerd { labeledfs proc sysfs cgroup_v2 tmpfs devpts mqueue fuse }:filesystem { mount remount unmount };
+# cgroup2 is mounted over the host's /sys/fs/cgroup, which the recursive bind of /sys brought into the container.
+allow pc_containerd cgroup_v2:dir mounton;
+# POSIX message queues (mq_open) of the container's programs: files of its IPC namespace's mqueue, also seen in
+# /dev/mqueue.
+allow pc_containerd mqueue:dir { r_dir_perms add_name remove_name write setattr };
+allow pc_containerd mqueue:file { create_file_perms };
 allow pc_containerd rootfs:dir mounton;
 allow pc_containerd { pc_linux_data_file tmpfs }:{ dir file chr_file blk_file } mounton;
 allow pc_containerd pc_wayland_data_file:dir mounton;
@@ -150,6 +159,11 @@ allow pc_containerd pc_linux_data_file:dir { create_dir_perms watch watch_reads 
 allow pc_containerd pc_linux_data_file:{ file lnk_file fifo_file sock_file } { create_file_perms watch watch_reads };
 allow pc_containerd pc_linux_data_file:file { execute execute_no_trans map };
 allow pc_containerd pc_linux_data_file:sock_file write;
+# Device nodes: a container cannot make a real one (the kernel wants CAP_MKNOD in the host's user namespace, which the
+# daemon does not have here either: no mknod capability, domain.te neverallow). The one it can make is overlayfs' whiteout,
+# a 0:0 character device, which overlayfs in the container (Podman, Docker) creates, links and renames into place in
+# the root file system. Renaming it is system/sepolicy's exception, for pc_container_file only.
+allow pc_containerd pc_linux_data_file:chr_file { create getattr setattr unlink link rename };
 # The same in the containers' tmpfs (/dev, /dev/shm, /run, /media) and devpts.
 allow pc_containerd tmpfs:dir create_dir_perms;
 allow pc_containerd tmpfs:{ file lnk_file fifo_file sock_file } create_file_perms;
