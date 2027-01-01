@@ -137,11 +137,43 @@ static void lists_apps_with_their_best_icons(void)
 	CHECK(!system(cmd));
 }
 
+/* #794: TryExec looks where the launch's PATH does: the games folders by default, the container's /etc/environment
+ * PATH when it sets one. */
+static void looks_for_tryexec_where_the_launch_does(void)
+{
+	char cmd[2048], path[128];
+	char tmp[] = "/tmp/pcctry-XXXXXX";
+	CHECK(mkdtemp(tmp) != NULL);
+	snprintf(cmd, sizeof cmd,
+		 "cd %s && mkdir -p r/usr/share/applications r/usr/games r/snap/bin r/etc && "
+		 "printf '[Desktop Entry]\\nType=Application\\nName=T\\nExec=openttd\\nTryExec=openttd\\n' > r/usr/share/applications/openttd.desktop && "
+		 "printf '[Desktop Entry]\\nType=Application\\nName=S\\nExec=snapped\\nTryExec=snapped\\n' > r/usr/share/applications/snapped.desktop && "
+		 "printf '#!/bin/sh\\n' > r/usr/games/openttd && printf '#!/bin/sh\\n' > r/snap/bin/snapped && "
+		 "chmod 755 r/usr/games/openttd r/snap/bin/snapped",
+		 tmp);
+	CHECK(!system(cmd));
+	snprintf(path, sizeof path, "%s/r", tmp);
+	int root = open(path, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+	struct desktop_app *apps = NULL;
+	int n = list_apps(root, NULL, &apps);
+	CHECK(n == 1 && find_app(apps, n, "openttd") != NULL);
+	free(apps);
+	snprintf(cmd, sizeof cmd, "printf 'PATH=\"/usr/bin:/snap/bin\"\\n' > %s/r/etc/environment", tmp);
+	CHECK(!system(cmd));
+	n = list_apps(root, NULL, &apps);
+	CHECK(n == 1 && find_app(apps, n, "snapped") != NULL); /* /usr/games is not in that PATH */
+	free(apps);
+	close(root);
+	snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
+	CHECK(!system(cmd));
+}
+
 int main(void)
 {
 	RUN(splits_exec_lines_and_drops_field_codes);
 	RUN(reads_the_desktop_entry_group);
 	RUN(skips_hidden_and_non_applications);
 	RUN(lists_apps_with_their_best_icons);
+	RUN(looks_for_tryexec_where_the_launch_does);
 	return CHECK_DONE();
 }

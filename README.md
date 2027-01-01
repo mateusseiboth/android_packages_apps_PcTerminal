@@ -212,7 +212,9 @@ Host trials (`--rootless`) map only container root, so they start no session.
   each with its libraries and its own `ld.so` (`packages/apps/PcWayland/x11`), so they run on any distro and libc,
   `xdg-open`, a shell script, and the portal's data (`share/xdg-desktop-portal`, pc-portal's D-Bus service, the
   "Android" desktop entry).
-  `/run/pc-x11/bin` ends the default `PATH`, which is how the bundle's satellite finds its Xwayland.
+  `/run/pc-x11/bin` ends the default `PATH`, which is how the bundle's satellite finds its Xwayland. Before it
+  comes the container's own `PATH`: the one its `/etc/environment` sets (Ubuntu's does), else Debian's default with
+  `/usr/games` and `/usr/local/games`, where Debian and Ubuntu install games (`Exec=openttd`, #794).
 - **Links and files to Android.** The bundle's `xdg-open` hands a URL (http, https, mailto) or a file or folder of
   the home to the compositor, which opens it in Android: the default browser, the app of the file's type, Files
   for a folder (PcWayland's README, "Opening links and files"). It is last in `PATH`, so a distro with its own

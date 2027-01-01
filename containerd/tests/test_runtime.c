@@ -17,12 +17,13 @@ static void finds_who_owns_the_storage(void)
 static void builds_the_environment_with_overrides(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL, 0, NULL };
 	const char *keys[] = { "LANG", "GDK_BACKEND" }, *values[] = { "pt_BR.UTF-8", "wayland" };
 	CHECK(!build_exec_env(&e, &in, keys, values, 2));
 	CHECK(e.count == 24);
 	/* The X11 bundle last: a distro's own programs always come first. */
-	CHECK_STR(e.vars[0], "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin");
+	CHECK_STR(e.vars[0], "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:"
+			     "/run/pc-x11/bin");
 	CHECK_STR(e.vars[1], "HOME=/home/mateus");
 	CHECK_STR(e.vars[5], "LANG=pt_BR.UTF-8");
 	CHECK_STR(e.vars[6], "XDG_RUNTIME_DIR=/run/user/1000");
@@ -54,7 +55,7 @@ static void builds_the_environment_with_overrides(void)
 static void points_apps_at_fcitx5_when_it_is_there(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, NULL };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	int count = e.count;
 	for (int i = 0; i < e.count; i++)
@@ -72,7 +73,7 @@ static void points_apps_at_fcitx5_when_it_is_there(void)
 static void points_programs_at_the_session(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, NULL };
 	const char *keys[] = { "DISPLAY", "QT_QPA_PLATFORM" }, *values[] = { ":1", "xcb" };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK_STR(e.vars[7], "WAYLAND_DISPLAY=/run/pc-wayland/wayland-0");
@@ -104,7 +105,7 @@ static int has_var(const struct exec_env *e, const char *prefix)
 static void leaves_the_users_flatpak_to_the_user(void)
 {
 	struct exec_env e;
-	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0 };
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, NULL };
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK(has_var(&e, "FLATPAK_USER_DIR=/var/lib/flatpak-user"));
 	in.uid = 0;
@@ -114,12 +115,49 @@ static void leaves_the_users_flatpak_to_the_user(void)
 	CHECK(has_var(&e, "XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:"));
 }
 
+/* #794: Debian and Ubuntu put games in /usr/games (Exec=openttd). The default PATH has the games folders, and a
+ * container whose /etc/environment sets PATH gets that one, with the X11 bundle still last. */
+static void finds_programs_in_the_games_folders(void)
+{
+	struct exec_env e;
+	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 0, NULL, 0, NULL, 0, NULL };
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK_STR(e.vars[0], "PATH=" DEFAULT_PATH ":/run/pc-x11/bin");
+	CHECK(strstr(DEFAULT_PATH, ":/usr/games:/usr/local/games") != NULL);
+	in.path = "";
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK_STR(e.vars[0], "PATH=" DEFAULT_PATH ":/run/pc-x11/bin");
+	in.path = "/usr/local/bin:/usr/bin:/bin:/usr/games:/snap/bin";
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
+	CHECK_STR(e.vars[0], "PATH=/usr/local/bin:/usr/bin:/bin:/usr/games:/snap/bin:/run/pc-x11/bin");
+	const char *keys[] = { "PATH" }, *values[] = { "/opt/x" };
+	CHECK(!build_exec_env(&e, &in, keys, values, 1));
+	CHECK_STR(e.vars[0], "PATH=/opt/x"); /* the request's value wins */
+}
+
+/* /etc/environment as pam_env reads its simple form: KEY=value or KEY="value", the last one set wins. */
+static void reads_etc_environment(void)
+{
+	char out[256];
+	const char *ubuntu = "# comment\nPATH=\"/usr/local/sbin:/usr/bin:/usr/games:/snap/bin\"\nLANG=C\n";
+	find_environment(ubuntu, "PATH", out, sizeof out);
+	CHECK_STR(out, "/usr/local/sbin:/usr/bin:/usr/games:/snap/bin");
+	find_environment("PATH=/a\nPATH='/b'\n", "PATH", out, sizeof out);
+	CHECK_STR(out, "/b");
+	find_environment("MYPATH=/a\nPATHX=/b\n", "PATH", out, sizeof out);
+	CHECK_STR(out, "");
+	find_environment("", "PATH", out, sizeof out);
+	CHECK_STR(out, "");
+}
+
 int main(void)
 {
 	RUN(finds_who_owns_the_storage);
 	RUN(builds_the_environment_with_overrides);
 	RUN(points_apps_at_fcitx5_when_it_is_there);
 	RUN(points_programs_at_the_session);
+	RUN(finds_programs_in_the_games_folders);
+	RUN(reads_etc_environment);
 	RUN(leaves_the_users_flatpak_to_the_user);
 	return CHECK_DONE();
 }

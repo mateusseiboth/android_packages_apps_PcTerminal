@@ -21,6 +21,7 @@
 #include "cgroup.h"
 #include "ids.h"
 #include "inroot.h"
+#include "runtime.h"
 #include "settings.h"
 #include "switches.h"
 
@@ -39,16 +40,16 @@
 /* Where the X11 bundle is mounted in every container (mounts.c). */
 #define BUNDLE_ROOT "/run/pc-x11"
 
-/* Where a program's name is looked up in the rootfs, as the PATH of the exec environment would. */
-static const char *const PROGRAM_DIRS[] = { "usr/local/bin", "usr/bin", "bin", "usr/sbin", "sbin" };
-
-/* An executable file of that name, as an absolute path inside the container; -1 when there is none. */
+/* An executable file of that name in the rootfs, looked up as the default PATH of the exec environment would
+ * (DEFAULT_PATH), as an absolute path inside the container; -1 when there is none. */
 static int find_program(int root, const char *name, char *out, size_t cap)
 {
 	char rel[PATH_MAX];
 	struct stat st;
-	for (size_t i = 0; i < sizeof PROGRAM_DIRS / sizeof *PROGRAM_DIRS; i++) {
-		snprintf(rel, sizeof rel, "%s/%s", PROGRAM_DIRS[i], name);
+	for (const char *dir = DEFAULT_PATH; *dir;) {
+		size_t len = strcspn(dir, ":");
+		snprintf(rel, sizeof rel, "%.*s/%s", (int)len - 1, dir + 1, name);
+		dir += len + (dir[len] == ':');
 		int fd = open_in_root(root, rel, O_PATH, 0);
 		int is_program = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && (st.st_mode & 0111);
 		if (fd >= 0)

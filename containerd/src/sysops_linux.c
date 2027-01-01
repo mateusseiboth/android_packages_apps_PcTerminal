@@ -32,6 +32,7 @@
 #include "ids.h"
 #include "inroot.h"
 #include "json.h"
+#include "runtime.h"
 #include "sys_compat.h"
 
 #ifdef __ANDROID__
@@ -449,7 +450,7 @@ static void exec_systemd(void)
 {
 	static char arg0[] = "/sbin/init";
 	static char *const argv[] = { arg0, NULL };
-	static char *const envp[] = { "container=pc-containerd", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", NULL };
+	static char *const envp[] = { "container=pc-containerd", "PATH=" DEFAULT_PATH, NULL };
 	for (size_t i = 0; i < sizeof SYSTEMD_PATHS / sizeof *SYSTEMD_PATHS; i++)
 		execve(SYSTEMD_PATHS[i], argv, envp);
 }
@@ -608,7 +609,7 @@ static int open_pty(const struct exec_spec *spec, int *slave)
 /* execve over the PATH of envp, like a shell would. */
 static void exec_command(char *const *argv, char *const *envp)
 {
-	const char *path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+	const char *path = DEFAULT_PATH;
 	for (char *const *e = envp; *e; e++)
 		path = !strncmp(*e, "PATH=", 5) ? *e + 5 : path;
 	if (strchr(argv[0], '/')) {
