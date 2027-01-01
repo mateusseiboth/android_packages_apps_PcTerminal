@@ -197,7 +197,9 @@ Host trials (`--rootless`) map only container root, so they start no session.
   writing `<name>.out` and as a source named `android-mic` (S16LE, 48 kHz, `[ MONO ]`) reading `<name>.in`, both
   with `priority.session = 3000`, so they are the defaults, and a `context.exec` for `wireplumber` and
   `pipewire-pulse` when they are there (PipeWire starts them once its socket listens; nothing else would order
-  them). The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
+  them). The pipe module came in PipeWire 0.3.52; an older one (Ubuntu 22.04 has 0.3.48, #794) skips both (they
+  are `nofail`), and PcWayland's `pc-audio`, which has the bundle's newer module, reads their `args` from this same
+  file and loads them in its own process, with the same names, so they stay the defaults. The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
   containers playing at once, and records the microphone into `.in` only while the source reads it (PcWayland's
   README, "Audio"). PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
 - **Cameras.** The `cameras` piece gives PipeWire apps (browsers through the camera portal, OBS, GNOME's Snapshot,

@@ -654,10 +654,15 @@ static int is_antigravity_off(const struct session_target *t)
 static const char *const AUDIO_HELPERS[] = { "wireplumber", "pipewire-pulse" };
 
 /* The container's own pipes (audio.h): the compositor plays each container on an AudioTrack of its own, so
- * Android mixes them, and records the microphone only while the source reads (a Linux app captures). */
+ * Android mixes them, and records the microphone only while the source reads (a Linux app captures). PcWayland's
+ * pc-audio (x11/pc-audio/tunnels.cc) reads the pipe tunnels' args from this file and loads them in its own process
+ * when PipeWire has no pipe tunnel module (before 0.3.52): this file is their only source, nofail keeps that
+ * PipeWire starting. */
 static const char AUDIO_MODULES[] =
 	"# pc-containerd writes this file before it starts PipeWire (README, \"Session\").\n"
 	"# The default sink and source are the compositor's pipes: Android plays and records them.\n"
+	"# PipeWire before 0.3.52 has no pipe tunnel module: PcWayland's pc-audio loads these\n"
+	"# pipe tunnels in its own process, with these args.\n"
 	"context.modules = [\n"
 	"    {   name = libpipewire-module-pipe-tunnel\n"
 	"        args = {\n"

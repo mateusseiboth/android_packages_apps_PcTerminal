@@ -115,6 +115,9 @@ static void writes_the_android_sink_for_pipewire(void)
 	CHECK(strstr(conf, "audio.position = [ FL FR ]\n") != NULL);
 	CHECK(strstr(conf, "node.name = android\n") != NULL);
 	CHECK(strstr(conf, "flags = [ nofail ]\n") != NULL); /* no pipe yet: PipeWire still starts */
+	/* Before 0.3.52 PipeWire has no pipe tunnel module: pc-audio reads these args and loads them itself. */
+	CHECK(strstr(strstr(conf, "tunnel.mode = source\n"), "flags = [ nofail ]\n") != NULL);
+	CHECK(strstr(conf, "# PipeWire before 0.3.52 has no pipe tunnel module: PcWayland's pc-audio loads these\n") != NULL);
 	CHECK(strstr(conf, "{ path = \"/usr/bin/wireplumber\" }\n") != NULL);
 	CHECK(strstr(conf, "{ path = \"/usr/bin/pipewire-pulse\" }\n") != NULL);
 	CHECK(read_mode("etc/pipewire") == 0755);
