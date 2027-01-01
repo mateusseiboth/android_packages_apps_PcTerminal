@@ -25,6 +25,8 @@ allow system_app pc_containerd_tmpfs:file { read write getattr map };
 # The other way: the compositor's memfds (the keymap, the dmabuf format table, the cursor; PcWayland native/wl/seat.cc,
 # dmabuf.cc, screencast.cc) are appdomain_tmpfs, which the containers' clients map read-only.
 allow pc_containerd appdomain_tmpfs:file { read getattr map };
+# xwayland-satellite maps the dmabuf format table (pc-wayland-dmabuf-formats) writable, as wl_shm clients do.
+allow pc_containerd appdomain_tmpfs:file write;
 # The person's storage of every user (/data/media/<user>) and the external volumes are shared with the containers of
 # that user, whatever the MLS categories of a folder in there.
 typeattribute pc_containerd mlstrustedsubject;
@@ -180,10 +182,12 @@ allowxperm pc_containerd devpts:chr_file ioctl { unpriv_tty_ioctls TIOCSPTLCK TI
 # ioctl_defines: _IOW(0x94, 9, int), _IOW(0x94, 13, struct file_clone_range), _IOWR(0x94, 54, struct
 # file_dedupe_range)).
 define(`pc_container_file_ioctls', `{
-  FIOCLEX FIONCLEX FIONREAD TCGETS FS_IOC_GETFLAGS FS_IOC_SETFLAGS FS_IOC_GETVERSION FS_IOC_FIEMAP
+  FIOCLEX FIONCLEX FIONREAD TCGETS TIOCGWINSZ FS_IOC_GETFLAGS FS_IOC_SETFLAGS FS_IOC_GETVERSION FS_IOC_FIEMAP
   FS_IOC_FSGETXATTR 0x40049409 0x4020940d 0xc0189436
 }')
 allowxperm pc_containerd { pc_linux_data_file tmpfs pc_containerd_tmpfs media_rw_data_file pc_disks_media_file sdcard_type fuse }:{ dir file } ioctl pc_container_file_ioctls;
+# The terminal checks (TCGETS, TIOCGWINSZ) on pipes between the Linux programs (apk, openrc, glib tools).
+allowxperm pc_containerd self:fifo_file ioctl { FIOCLEX FIONCLEX FIONREAD TCGETS TIOCGWINSZ };
 
 # cgroups (cgroup.c): /sys/fs/cgroup/pc-containers and one group per container, delegated to the container's root
 # for its systemd (chown of the group and its cgroup.procs, cgroup.subtree_control, cgroup.threads), the limits and
