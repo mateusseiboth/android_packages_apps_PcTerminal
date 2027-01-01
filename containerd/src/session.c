@@ -728,6 +728,53 @@ static int write_audio_conf(const struct session_target *t)
 	return failed ? -1 : 0;
 }
 
+/* ---- PipeWire's helpers, when PipeWire did not start them ----------------------------------------- */
+
+/* PipeWire 0.3.48 (Ubuntu 22.04, #794) starts no session manager from its own configuration, and the context.exec
+ * above did not start WirePlumber there. Without a session manager PipeWire's access module never lets a sandboxed
+ * client in (a Flatpak Firefox plays nothing). So each helper gets a sh, as the container's user,
+ * that waits for PipeWire's socket, gives PipeWire a moment to start its own, and starts it only when no process of
+ * those names (comm, 15 bytes) runs by then. The lock keeps two rounds from starting two; the line goes to the
+ * session's log. A newer PipeWire has started them by then and the sh ends. */
+static const char SOUND_HELPER_SCRIPT[] =
+	"r=/run/user/%u p=%s\n"
+	"exec 9>$r/pc-%s.lock\n"
+	"command -v flock >/dev/null 2>&1 && { flock -n 9 || exit 0; }\n"
+	"true >>/" SESSION_LOG " 2>/dev/null && exec >>/" SESSION_LOG " 2>&1\n"
+	"i=0\n"
+	"while [ $i -lt 30 ] && ! [ -S $r/pipewire-0 ]; do sleep 1; i=$((i + 1)); done\n"
+	"[ -S $r/pipewire-0 ] || { echo \"pc-sound: $p: not started, PipeWire did not start\"; exit 0; }\n"
+	"sleep 3\n"
+	"for f in /proc/[0-9]*/comm; do { read -r n <$f; } 2>/dev/null || continue; case $n in %s) exit 0 ;; esac; done\n"
+	"echo \"pc-sound: $p: started, PipeWire did not start it $(date '+%%F %%T' 2>/dev/null)\"\n"
+	"exec 9>&-\n"
+	"exec \"$p\"\n";
+
+static void add_sound_helper(struct command *c, program_paths paths, const char *lock, const char *names)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, SOUND_HELPER_SCRIPT, CONTAINER_USER_ID, paths[1], lock, names);
+}
+
+/* WirePlumber, else PipeWire's older pipewire-media-session. */
+static void build_session_manager(struct command *c, program_paths paths)
+{
+	add_sound_helper(c, paths, "session-manager", "wireplumber|pipewire-media-*");
+}
+
+/* Either pulse server serves PulseAudio programs. */
+static void build_pulse_server(struct command *c, program_paths paths)
+{
+	add_sound_helper(c, paths, "pulse-server", "pipewire-pulse|pulseaudio");
+}
+
+static int is_pipewire_missing(const struct session_target *t)
+{
+	char path[PROGRAM_PATH_MAX];
+	return find_program(t->root_fd, "pipewire", path, sizeof path) != 0;
+}
+
 /* ---- the pieces ---------------------------------------------------------------------------- */
 
 struct launcher {
@@ -770,6 +817,11 @@ static const struct piece PIECES[] = {
 	{ "portal", { "pc-portal" }, { { { "pc-portal" }, build_portal, 1 } }, NULL, 0, NULL },
 	{ "screen-reader", { "orca" }, { { { "orca" }, build_screen_reader, 0 } }, NULL, 0, is_screen_reader_off },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
+	{ "session-manager",
+	  { "wireplumber", "pipewire-media-session" },
+	  { { { "sh", "wireplumber" }, build_session_manager, 0 }, { { "sh", "pipewire-media-session" }, build_session_manager, 0 } },
+	  NULL, 0, is_pipewire_missing },
+	{ "pulse-server", { "pipewire-pulse", "pulseaudio" }, { { { "sh", "pipewire-pulse" }, build_pulse_server, 0 } }, NULL, 0, is_pipewire_missing },
 	{ "camera", { "pc-camera" }, { { { "pc-camera" }, build_camera, 1 } }, NULL, 0, NULL },
 	{ "audio", { "pc-audio" }, { { { "pc-audio" }, build_audio, 1 } }, NULL, 0, is_audio_left_to_portal },
 	{ "x11",

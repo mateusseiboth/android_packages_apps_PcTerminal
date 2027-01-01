@@ -205,6 +205,114 @@ static void starts_pipewire_without_its_helpers(void)
 	CHECK(strstr(conf, "context.exec") == NULL);
 }
 
+/* PipeWire before 0.3.5x starts no session manager (Ubuntu 22.04's 0.3.48, #794): without WirePlumber its access module
+ * never lets a Flatpak app in, so Firefox plays nothing. Each helper gets a sh that waits for PipeWire's socket, gives
+ * PipeWire a moment to start its own, and starts it only when nothing runs one by then. */
+static const char *const WITH_SHELL[] = { "sh", "dbus-daemon", "pipewire", "wireplumber", "pipewire-pulse", "xwayland-satellite", "Xwayland" };
+
+static int is_helper_run(const char *line, const char *program)
+{
+	char exec[128];
+	snprintf(exec, sizeof exec, "p=%s\n", program);
+	return !strncmp(line, "/usr/bin/sh -c ", 15) && strstr(line, exec) != NULL;
+}
+
+static void starts_the_session_manager_and_pulse_pipewire_did_not(void)
+{
+	make_container(WITH_SHELL, COUNT(WITH_SHELL));
+	CHECK(start() == 5);
+	CHECK_STR(fake.exec_log[1], "/usr/bin/pipewire");
+	const char *manager = fake.exec_log[2], *pulse = fake.exec_log[3];
+	CHECK(is_helper_run(manager, "/usr/bin/wireplumber"));
+	CHECK(strstr(manager, "[ -S $r/pipewire-0 ]") != NULL);          /* after PipeWire's socket listens */
+	CHECK(strstr(manager, "r=/run/user/1000 ") != NULL);
+	CHECK(strstr(manager, "case $n in wireplumber|pipewire-media-*) exit 0") != NULL); /* none running yet */
+	CHECK(strstr(manager, "flock -n 9 || exit 0") != NULL);           /* one per container */
+	CHECK(strstr(manager, "exec >>/var/tmp/pc-portal.log 2>&1") != NULL); /* the session's log */
+	CHECK(strstr(manager, "exec \"$p\"\n") != NULL);
+	CHECK(is_helper_run(pulse, "/usr/bin/pipewire-pulse"));
+	CHECK(strstr(pulse, "case $n in pipewire-pulse|pulseaudio) exit 0") != NULL);
+	CHECK_STR(fake.exec_log[4], "/usr/bin/xwayland-satellite :0");
+	CHECK(fake.last_uid == 1000);
+}
+
+/* Newer PipeWire starts them itself (context.exec): seen running, they are left alone. */
+static void leaves_the_helpers_alone_when_they_run(void)
+{
+	make_container(WITH_SHELL, COUNT(WITH_SHELL));
+	fake_add_process(cgroup_dir, 7001, "/usr/bin/wireplumber");
+	fake_add_process(cgroup_dir, 7002, "/usr/bin/pipewire-pulse");
+	CHECK(start() == 3 && fake.execs == 3);
+	make_container(WITH_SHELL, COUNT(WITH_SHELL));
+	fake_add_process(cgroup_dir, 7001, "/usr/bin/pipewire-media-session");
+	fake_add_process(cgroup_dir, 7002, "/usr/bin/pulseaudio");
+	CHECK(start() == 3 && fake.execs == 3);
+}
+
+/* Older distributions have PipeWire's own session manager instead of WirePlumber. */
+static void falls_back_to_pipewire_media_session(void)
+{
+	static const char *const MEDIA_SESSION[] = { "sh", "pipewire", "pipewire-media-session" };
+	make_container(MEDIA_SESSION, COUNT(MEDIA_SESSION));
+	CHECK(start() == 2);
+	CHECK(is_helper_run(fake.exec_log[1], "/usr/bin/pipewire-media-session"));
+}
+
+static void starts_no_helper_without_pipewire(void)
+{
+	static const char *const HELPERS_ONLY[] = { "sh", "wireplumber", "pipewire-pulse" };
+	make_container(HELPERS_ONLY, COUNT(HELPERS_ONLY));
+	CHECK(start() == 0 && fake.execs == 0);
+}
+
+/* The helper's script on the host: /run/user/1000 and /proc moved into the fake root (PipeWire's socket there, one
+ * process named comm), no grace wait, the program a script that records its start. 1 when it started the program. */
+static int run_helper_script(const char *line, const char *program, const char *comm)
+{
+	char dir[256], path[320], cmd[2048];
+	snprintf(dir, sizeof dir, "%s/helper", fake_root);
+	snprintf(cmd, sizeof cmd,
+		 "rm -rf %s && mkdir -p %s/run %s/proc/42 && printf '#!/bin/sh\\ntouch %s/started\\n' > %s/program && chmod 755 %s/program && "
+		 "python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' %s/run/pipewire-0",
+		 dir, dir, dir, dir, dir, dir, dir);
+	CHECK(!system(cmd));
+	snprintf(path, sizeof path, "%s/proc/42/comm", dir);
+	snprintf(cmd, sizeof cmd, "%s\n", comm);
+	fake_write(path, cmd);
+	snprintf(path, sizeof path, "%s/script", dir);
+	fake_write(path, line + 15);
+	snprintf(cmd, sizeof cmd,
+		 "sed -i -e 's#/run/user/1000#%s/run#g' -e 's#/proc/#%s/proc/#g' -e 's#/var/tmp/pc-portal.log#%s/log#g' "
+		 "-e 's#^sleep 3$#sleep 0#' -e 's#p=%s#p=%s/program#' %s/script && sh %s/script",
+		 dir, dir, dir, program, dir, dir, dir);
+	CHECK(!system(cmd));
+	snprintf(path, sizeof path, "%s/started", dir);
+	return !access(path, F_OK);
+}
+
+static void starts_the_helper_only_when_none_runs(void)
+{
+	char line[2048];
+	make_container(WITH_SHELL, COUNT(WITH_SHELL));
+	CHECK(start() == 5);
+	snprintf(line, sizeof line, "%s", fake.exec_log[2]);
+	CHECK(run_helper_script(line, "/usr/bin/wireplumber", "bash"));
+	char log[320];
+	snprintf(log, sizeof log, "%s/helper/log", fake_root);
+	FILE *f = fopen(log, "r");
+	char text[512] = "";
+	if (f) {
+		text[fread(text, 1, sizeof text - 1, f)] = 0;
+		fclose(f);
+	}
+	CHECK(strstr(text, "pc-sound: ") != NULL && strstr(text, "/program: started, PipeWire did not start it") != NULL);
+	CHECK(!run_helper_script(line, "/usr/bin/wireplumber", "wireplumber"));
+	CHECK(!run_helper_script(line, "/usr/bin/wireplumber", "pipewire-media-")); /* comm keeps 15 bytes */
+	snprintf(line, sizeof line, "%s", fake.exec_log[3]);
+	CHECK(run_helper_script(line, "/usr/bin/pipewire-pulse", "pipewire"));
+	CHECK(!run_helper_script(line, "/usr/bin/pipewire-pulse", "pulseaudio"));
+}
+
 /* One missing piece or a failing exec never stops the rest. */
 static void keeps_going_when_a_piece_fails(void)
 {
@@ -279,6 +387,11 @@ int main(void)
 	RUN(never_starts_dbus_broker);
 	RUN(skips_pieces_whose_programs_are_missing);
 	RUN(starts_pipewire_without_its_helpers);
+	RUN(starts_the_session_manager_and_pulse_pipewire_did_not);
+	RUN(leaves_the_helpers_alone_when_they_run);
+	RUN(falls_back_to_pipewire_media_session);
+	RUN(starts_no_helper_without_pipewire);
+	RUN(starts_the_helper_only_when_none_runs);
 	RUN(keeps_going_when_a_piece_fails);
 	RUN(writes_readable_files_under_any_umask);
 	RUN(installs_newer_base_packages_in_older_containers);

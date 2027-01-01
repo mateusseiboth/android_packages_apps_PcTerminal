@@ -182,6 +182,8 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
 | sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo` or its `base-packages.done` lacks the stamp of today's list, at most once per start | the package manager and a network |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
+| session manager | `sh -c` that waits up to 30 seconds for `/run/user/1000/pipewire-0`, then 3 more for PipeWire to start its own, and starts `wireplumber` (else `pipewire-media-session`) only when no process named `wireplumber` or `pipewire-media-*` runs by then (#794) | `sh`, `pipewire`, and `wireplumber` or `pipewire-media-session` |
+| pulse server | the same `sh -c` for `pipewire-pulse`, when neither `pipewire-pulse` nor `pulseaudio` runs | `sh`, `pipewire`, `pipewire-pulse` |
 | cameras | `/run/pc-x11/bin/pc-camera`, Android's cameras as PipeWire camera nodes (PcWayland's `x11/pc-camera`; it waits for PipeWire and the bridge, and logs to `/var/tmp/pc-camera.log`) | nothing: the X11 bundle, and PipeWire for apps to see them |
 | Android's sound devices | `/run/pc-x11/bin/pc-audio`, Android's outputs and inputs as PipeWire sinks and sources (PcWayland's `x11/pc-audio`). pc-portal starts it itself with its log, so this piece is skipped while the portal is starting in the same round; it starts pc-audio only when the portal already ran without it (it ended, or the portal left because another one serves the bus) or the bundle has no portal. A second pc-audio finds its lock taken and ends | nothing: the X11 bundle, and PipeWire |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
@@ -202,6 +204,12 @@ Host trials (`--rootless`) map only container root, so they start no session.
   file and loads them in its own process, with the same names, so they stay the defaults. The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
   containers playing at once, and records the microphone into `.in` only while the source reads it (PcWayland's
   README, "Audio"). PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
+  PipeWire 0.3.48 (Ubuntu 22.04, #794) does not start WirePlumber from this file, and without a session manager its
+  access module never lets a sandboxed client in, so a Flatpak browser plays nothing. The `session manager` and `pulse server` pieces cover that: each `sh` takes a lock
+  (`/run/user/1000/pc-session-manager.lock`, `pc-pulse-server.lock`, with `flock` when the distro has it), waits for
+  PipeWire's socket, and starts its helper only when PipeWire has not. A newer PipeWire has started them by then, so
+  there is never a second copy. Each start writes a `pc-sound: <program>: ...` line to the session's log,
+  `/var/tmp/pc-portal.log`.
 - **Cameras.** The `cameras` piece gives PipeWire apps (browsers through the camera portal, OBS, GNOME's Snapshot,
   anything on libcamera's or PipeWire's camera API) Android's cameras, the built-in ones included. Apps that only open
   `/dev/video*` themselves (V4L2 directly: Cheese without PipeWire, old Skype, `ffmpeg -f v4l2`) do not get Android's
