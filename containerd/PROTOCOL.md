@@ -134,7 +134,9 @@ reports (PcDiagnostics puts them in its log zip): at most its last 16 KiB, from 
 `--- /var/tmp/pc-portal.log ---` line, the last 8 KiB of the session's portal log (PcWayland's pc-portal and the
 screen casts it starts write there; the session's pieces otherwise have their output on `/dev/null`), then under a
 `--- /var/tmp/pc-camera.log ---` line the last 8 KiB of the camera bridge's log (PcWayland's pc-camera, see `start`),
-then under a `--- /var/tmp/pc-store.log ---` line the last 8 KiB of the app store's failed tasks (what each printed).
+then under a `--- /var/tmp/pc-store.log ---` line the last 8 KiB of the app store's failed tasks (what each printed),
+then under a `--- /var/tmp/pc-systemd.log ---` line the last 8 KiB of what systemd printed on its console in a container
+started with systemd (see `container_options`).
 Only the caller's Android user's containers, running or not; a container with none of these files (or where they are
 not regular files) is left out. A daemon older than this answers `bad_request`.
 

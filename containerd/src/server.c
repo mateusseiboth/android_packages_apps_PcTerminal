@@ -23,6 +23,7 @@
 #include "backup.h"
 #include "basepkgs.h"
 #include "cgroup.h"
+#include "console.h"
 #include "desktop.h"
 #include "devices.h"
 #include "switches.h"
@@ -1220,20 +1221,23 @@ static const char *read_log_tail(int root, const char *rel, char *out, size_t ca
 }
 
 /* The container's logs for Diagnostics, in this order: its sound and graphics log (basepkgs.h), the session's (autostart.h,
- * the portal's), PcWayland's camera bridge's (x11/pc-camera writes it), then the app store's failed tasks (the app's
- * StoreErrors writes it, #735). Each but the first comes under a "--- /<path> ---" line. */
+ * the portal's), PcWayland's camera bridge's (x11/pc-camera writes it), the app store's failed tasks (the app's
+ * StoreErrors writes it, #735), then systemd's console (console.h, #799). Each but the first comes under a
+ * "--- /<path> ---" line. */
 #define CAMERA_LOG "var/tmp/pc-camera.log"
 #define CAMERA_LOG_TAIL 8192
 #define STORE_LOG "var/tmp/pc-store.log"
 #define STORE_LOG_TAIL 8192
+#define SYSTEMD_LOG_TAIL 8192
 static const struct {
 	const char *rel;
 	size_t tail; /* at most BASE_LOG_TAIL */
 } CONTAINER_LOGS[] = { { BASE_LOG, BASE_LOG_TAIL },
 		       { SESSION_LOG, PORTAL_LOG_TAIL },
 		       { CAMERA_LOG, CAMERA_LOG_TAIL },
-		       { STORE_LOG, STORE_LOG_TAIL } };
-#define CONTAINER_LOGS_MAX (BASE_LOG_TAIL + PORTAL_LOG_TAIL + CAMERA_LOG_TAIL + STORE_LOG_TAIL + 256)
+		       { STORE_LOG, STORE_LOG_TAIL },
+		       { SYSTEMD_LOG, SYSTEMD_LOG_TAIL } };
+#define CONTAINER_LOGS_MAX (BASE_LOG_TAIL + PORTAL_LOG_TAIL + CAMERA_LOG_TAIL + STORE_LOG_TAIL + SYSTEMD_LOG_TAIL + 256)
 
 /* NULL when the container has none of them. */
 static const char *read_container_logs(struct request *q, const struct container *c, char *out, size_t cap)

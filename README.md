@@ -368,7 +368,8 @@ How it runs:
 - **The log reaches Diagnostics**: `base_logs` (PROTOCOL.md) gives the last 16 KiB of every container's log, and
   PcDiagnostics puts them in its log zip as `containers/<name>.txt`. The end of the session's portal log
   (`/var/tmp/pc-portal.log`: pc-portal and its screen casts) follows it there, then the camera bridge's log and the
-  app store's failed tasks (`/var/tmp/pc-store.log`, see "App store").
+  app store's failed tasks (`/var/tmp/pc-store.log`, see "App store"), then systemd's console
+  (`/var/tmp/pc-systemd.log`, see "systemd").
 - **Without a network, or when it fails**, the container is still created and works. The shell opens as usual, a note says so, and the
   container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
   script in the background, once at each start of the container, until it works (it removes the file and writes
@@ -839,7 +840,11 @@ started by hand). The daemon gives the container's group to the container's root
 `cgroup.subtree_control`, `cgroup.threads` and the folder: systemd's delegation) and makes `pc-session` below it, which
 the processes the daemon starts (shells, `exec`, session pieces) join, since cgroup v2 keeps processes out of a group
 whose controllers its children use. The init does its setup as always, then `execve`s `/usr/lib/systemd/systemd` or
-`/lib/systemd/systemd` as `/sbin/init` with `container=pc-containerd`; a rootfs without systemd keeps pc-init. The
+`/lib/systemd/systemd` as `/sbin/init` with `container=pc-containerd`; a rootfs without systemd keeps pc-init. Before
+that it gives systemd a console, as container managers do: a terminal of the container's own devpts bound on
+`/dev/console` and on systemd's stdout and stderr (`src/console.c`). systemd prints its boot, and why it stops, only
+there; a process of `pc-session` (`pc-console`) copies what the terminal gets into `/var/tmp/pc-systemd.log`, rewritten
+at every start and at most 256 KiB, whose end Diagnostics collects (`base_logs`, #799). The
 daemon finds systemd in `init.scope` (it looks in the groups below the container's), `stop` sends it SIGRTMIN+3
 (signal 37, systemd's halt; SIGTERM makes it re-execute itself) and then `cgroup.kill`. The session's bus piece is
 left out when the distro has `dbus.socket`, as systemd starts the distro's own bus. The containers still share

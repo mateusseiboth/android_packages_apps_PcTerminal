@@ -357,6 +357,17 @@ static void renames_and_deletes(void)
 	CHECK(strstr(ask(USER10, "{\"id\":57,\"cmd\":\"delete\",\"name\":\"work\"}"), "\"error\":\"not_found\""));
 }
 
+static void base_logs_carry_systemds_console(void)
+{
+	char cmd[768];
+	/* What systemd as the init printed on its console (console.h, #799), after the store's log. */
+	snprintf(cmd, sizeof cmd, "mkdir -p %s && printf 'Failed to allocate manager object\\n' > %s/pc-systemd.log",
+		 fake_path("linux/10/debian/rootfs/var/tmp"), fake_path("linux/10/debian/rootfs/var/tmp"));
+	CHECK(system(cmd) == 0);
+	const char *reply = ask(USER10, "{\"id\":70,\"cmd\":\"base_logs\"}");
+	CHECK(strstr(reply, "--- /var/tmp/pc-systemd.log ---\\nFailed to allocate manager object") != NULL);
+}
+
 static void answers_bad_lines(void)
 {
 	CHECK_STR(ask(USER10, "not json"), "{\"id\":0,\"ok\":false,\"error\":\"bad_request\",\"message\":\"not a JSON request\"}\n");
@@ -382,6 +393,7 @@ int main(void)
 	RUN(lists_apps_and_opens_icons);
 	RUN(reports_stats);
 	RUN(antigravity_command_manages_auth_and_restarts_ssh);
+	RUN(base_logs_carry_systemds_console);
 	RUN(renames_and_deletes);
 	RUN(answers_bad_lines);
 	fake_cleanup();
