@@ -20,7 +20,7 @@ static void builds_the_environment_with_overrides(void)
 	struct env_input in = { "mateus", 1000, "/home/mateus", "/bin/bash", 1, NULL, 0, NULL, 0 };
 	const char *keys[] = { "LANG", "GDK_BACKEND" }, *values[] = { "pt_BR.UTF-8", "wayland" };
 	CHECK(!build_exec_env(&e, &in, keys, values, 2));
-	CHECK(e.count == 22);
+	CHECK(e.count == 24);
 	/* The X11 bundle last: a distro's own programs always come first. */
 	CHECK_STR(e.vars[0], "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin");
 	CHECK_STR(e.vars[1], "HOME=/home/mateus");
@@ -31,21 +31,23 @@ static void builds_the_environment_with_overrides(void)
 	CHECK_STR(e.vars[16], "XDG_CURRENT_DESKTOP=CapivaOS");
 	CHECK_STR(e.vars[17], "XDG_DATA_DIRS=/usr/local/share:/usr/share:/var/lib/flatpak-user/exports/share:"
 			      "/var/lib/flatpak/exports/share:/run/pc-x11/share");
-	CHECK_STR(e.vars[18], "XCURSOR_SIZE=24");
-	CHECK_STR(e.vars[19], "QT_QPA_PLATFORMTHEME=gtk3");
-	CHECK_STR(e.vars[20], "TERM=xterm-256color");
-	CHECK_STR(e.vars[21], "GDK_BACKEND=wayland");
-	CHECK(e.vars[22] == NULL);
+	CHECK_STR(e.vars[18], "XDG_DESKTOP_PORTAL_DIR=/run/pc-x11/share/xdg-desktop-portal/portals");
+	CHECK_STR(e.vars[19], "PC_STORAGE=/home/mateus");
+	CHECK_STR(e.vars[20], "XCURSOR_SIZE=24");
+	CHECK_STR(e.vars[21], "QT_QPA_PLATFORMTHEME=gtk3");
+	CHECK_STR(e.vars[22], "TERM=xterm-256color");
+	CHECK_STR(e.vars[23], "GDK_BACKEND=wayland");
+	CHECK(e.vars[24] == NULL);
 	const char *bad[] = { "A=B" }, *v[] = { "x" };
 	CHECK(build_exec_env(&e, &in, bad, v, 1)); /* '=' in a name */
 	in.use_pty = 0;
-	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0) && e.count == 20);
+	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0) && e.count == 22);
 	CHECK_STR(e.vars[5], "LANG=C.UTF-8");
 	in.lang = "pt_BR.UTF-8"; /* Android's language, when the container has it */
 	in.cursor_size = 48;
 	CHECK(!build_exec_env(&e, &in, NULL, NULL, 0));
 	CHECK_STR(e.vars[5], "LANG=pt_BR.UTF-8");
-	CHECK_STR(e.vars[18], "XCURSOR_SIZE=48");
+	CHECK_STR(e.vars[20], "XCURSOR_SIZE=48");
 }
 
 /* Fcitx5 installed (#734): Qt and X11 apps use it, GTK reaches it through Wayland's text-input; without it nothing. */
@@ -85,7 +87,7 @@ static void points_programs_at_the_session(void)
 	CHECK_STR(e.vars[9], "QT_QPA_PLATFORM=xcb"); /* the request's values win */
 	CHECK_STR(e.vars[10], "DISPLAY=:1");
 	CHECK_STR(e.vars[11], "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus");
-	CHECK(e.count == 20);
+	CHECK(e.count == 21);
 }
 
 static int has_var(const struct exec_env *e, const char *prefix)
