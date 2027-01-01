@@ -103,6 +103,28 @@ static void each_user_reaches_their_runtime_folder(void)
 	CHECK(!system(cmd));
 }
 
+/* WirePlumber 0.4.8 (Ubuntu 22.04, #794) quits at once when sd_login_monitor_new cannot watch logind's folders, and no
+ * container runs logind: with them there, empty, it finds the user offline and keeps running. */
+static void makes_logind_folders_for_wireplumber(void)
+{
+	char cmd[512];
+	snprintf(root, sizeof root, "/tmp/pccfiles-XXXXXX");
+	CHECK(mkdtemp(root) != NULL);
+	snprintf(cmd, sizeof cmd, "cd %s && mkdir -p etc run && printf 'root:x:0:0::/root:/bin/sh\\n' > etc/passwd", root);
+	CHECK(!system(cmd));
+	mode_t old = umask(077);
+	struct container_files f = { root, "debian", "mateus", NULL, 0 };
+	write_container_files(&f);
+	umask(old);
+	CHECK(has_mode("run/systemd", 0755));
+	CHECK(has_mode("run/systemd/seats", 0755));
+	CHECK(has_mode("run/systemd/sessions", 0755));
+	CHECK(has_mode("run/systemd/users", 0755));
+	CHECK(has_mode("run/systemd/machines", 0755));
+	snprintf(cmd, sizeof cmd, "rm -rf %s", root);
+	CHECK(!system(cmd));
+}
+
 /* xwayland-satellite puts display :0's socket in /tmp/.X11-unix; a lock left by the last run (the rootfs
  * keeps /tmp) would make it take :0 as busy. */
 static void prepares_display_0_for_x11(void)
@@ -155,6 +177,7 @@ int main(void)
 	RUN(writes_account_hosts_and_dns);
 	RUN(files_keep_their_modes_under_any_umask);
 	RUN(each_user_reaches_their_runtime_folder);
+	RUN(makes_logind_folders_for_wireplumber);
 	RUN(prepares_display_0_for_x11);
 	RUN(points_the_xdg_folders_at_androids);
 	return CHECK_DONE();

@@ -215,6 +215,23 @@ static void prepare_display(const struct container_files *f)
 	}
 }
 
+/* The folders systemd-logind keeps its seats, sessions, users and machines in, empty: no container runs logind, and
+ * WirePlumber 0.4.8 (Ubuntu 22.04, #794) quits at once when sd_login_monitor_new cannot watch them, leaving PipeWire
+ * with no session manager (a Flatpak app plays nothing). With them there it finds the user offline and keeps running;
+ * a systemd that runs logind fills them itself. */
+static const char *const LOGIND_DIRS[] = { "run/systemd", "run/systemd/seats", "run/systemd/sessions", "run/systemd/users",
+					   "run/systemd/machines" };
+
+static void make_logind_dirs(const struct container_files *f)
+{
+	char path[PATH_MAX];
+	for (size_t i = 0; i < sizeof LOGIND_DIRS / sizeof *LOGIND_DIRS; i++) {
+		build_path(f, LOGIND_DIRS[i], path, sizeof path);
+		mkdir(path, 0755);
+		chmod(path, 0755);
+	}
+}
+
 /* The system bus's socket folder (session.c), and where Flatpak installs the user's apps
  * (FLATPAK_USER_DIR, runtime.c): in the container, with the rest of its programs, rather than among the
  * person's files in their home. All of it the user's: parts left to root by a flatpak run as root (before root
@@ -290,6 +307,7 @@ int write_container_files(const struct container_files *f)
 	make_runtime_dir(f, CONTAINER_USER_ID);
 	prepare_display(f);
 	make_service_dirs(f);
+	make_logind_dirs(f);
 	write_font_conf(f);
 	write_apt_preferences(f);
 	return failed;

@@ -661,6 +661,7 @@ static const char *const AUDIO_HELPERS[] = { "wireplumber", "pipewire-pulse" };
 static const char AUDIO_MODULES[] =
 	"# pc-containerd writes this file before it starts PipeWire (README, \"Session\").\n"
 	"# The default sink and source are the compositor's pipes: Android plays and records them.\n"
+	"# The microphone's priority is above the sink's, whose monitor is a source too.\n"
 	"# PipeWire before 0.3.52 has no pipe tunnel module: PcWayland's pc-audio loads these\n"
 	"# pipe tunnels in its own process, with these args.\n"
 	"context.modules = [\n"
@@ -691,7 +692,7 @@ static const char AUDIO_MODULES[] =
 	"            node.name = android-mic\n"
 	"            stream.props = {\n"
 	"                node.description = \"Android microphone\"\n"
-	"                priority.session = 3000\n"
+	"                priority.session = 3100\n"
 	"            }\n"
 	"        }\n"
 	"        flags = [ nofail ]\n"
@@ -730,9 +731,10 @@ static int write_audio_conf(const struct session_target *t)
 
 /* ---- PipeWire's helpers, when PipeWire did not start them ----------------------------------------- */
 
-/* PipeWire 0.3.48 (Ubuntu 22.04, #794) starts no session manager from its own configuration, and the context.exec
- * above did not start WirePlumber there. Without a session manager PipeWire's access module never lets a sandboxed
- * client in (a Flatpak Firefox plays nothing). So each helper gets a sh, as the container's user,
+/* Without a session manager PipeWire's access module never lets a sandboxed client in (a Flatpak Firefox plays
+ * nothing, #794). The context.exec above starts them where the distro's PipeWire runs it (0.3.48 does; WirePlumber
+ * 0.4.8 stays up there only with logind's folders, container_files.c). For a PipeWire that did not start one, each
+ * helper gets a sh, as the container's user,
  * that waits for PipeWire's socket, gives PipeWire a moment to start its own, and starts it only when no process of
  * those names (comm, 15 bytes) runs by then. The lock keeps two rounds from starting two; the line goes to the
  * session's log. A newer PipeWire has started them by then and the sh ends. */

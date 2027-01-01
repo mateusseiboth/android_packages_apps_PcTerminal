@@ -114,6 +114,9 @@ static void writes_the_android_sink_for_pipewire(void)
 	CHECK(strstr(conf, "audio.channels = 2\n") != NULL);
 	CHECK(strstr(conf, "audio.position = [ FL FR ]\n") != NULL);
 	CHECK(strstr(conf, "node.name = android\n") != NULL);
+	/* The microphone above the Android sink: its monitor is a source too, and a tie made it the default (#794). */
+	CHECK(strstr(strstr(conf, "node.name = android\n"), "priority.session = 3000\n") != NULL);
+	CHECK(strstr(strstr(conf, "node.name = android-mic\n"), "priority.session = 3100\n") != NULL);
 	CHECK(strstr(conf, "flags = [ nofail ]\n") != NULL); /* no pipe yet: PipeWire still starts */
 	/* Before 0.3.52 PipeWire has no pipe tunnel module: pc-audio reads these args and loads them itself. */
 	CHECK(strstr(strstr(conf, "tunnel.mode = source\n"), "flags = [ nofail ]\n") != NULL);
@@ -205,8 +208,8 @@ static void starts_pipewire_without_its_helpers(void)
 	CHECK(strstr(conf, "context.exec") == NULL);
 }
 
-/* PipeWire before 0.3.5x starts no session manager (Ubuntu 22.04's 0.3.48, #794): without WirePlumber its access module
- * never lets a Flatpak app in, so Firefox plays nothing. Each helper gets a sh that waits for PipeWire's socket, gives
+/* Without WirePlumber PipeWire's access module never lets a Flatpak app in, so Firefox plays nothing (#794). For a
+ * PipeWire that did not start one from its context.exec, each helper gets a sh that waits for PipeWire's socket, gives
  * PipeWire a moment to start its own, and starts it only when nothing runs one by then. */
 static const char *const WITH_SHELL[] = { "sh", "dbus-daemon", "pipewire", "wireplumber", "pipewire-pulse", "xwayland-satellite", "Xwayland" };
 

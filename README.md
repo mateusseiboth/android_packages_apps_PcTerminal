@@ -104,7 +104,8 @@ maps, then the child forks the container's pid 1, which:
 3. `pivot_root`s into it, sets the host name to the container's name,
 4. writes the person's account, sudo rule, `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf` (from the
    network's name servers the app sends), `/run/user` (0755) and `/run/user/<uid>` (0700, owned by its user),
-   `/tmp/.X11-unix` (1777, without the last run's `/tmp/.X0-lock` and `X0` socket),
+   `/tmp/.X11-unix` (1777, without the last run's `/tmp/.X0-lock` and `X0` socket), and logind's empty
+   `/run/systemd/{seats,sessions,users,machines}` (0755; see "Sound"),
 5. becomes a small init: it reaps orphans and, on SIGTERM, sends SIGTERM to everything, waits 5 s and exits
    (the kernel then ends the pid namespace).
 
@@ -197,15 +198,20 @@ Host trials (`--rootless`) map only container root, so they start no session.
   at all. Before it starts PipeWire the daemon writes `/etc/pipewire/pipewire.conf.d/pc-android.conf` (owned by
   container root, 0644): `libpipewire-module-pipe-tunnel` as a sink named `android` (S16LE, 48 kHz, `[ FL FR ]`)
   writing `<name>.out` and as a source named `android-mic` (S16LE, 48 kHz, `[ MONO ]`) reading `<name>.in`, both
-  with `priority.session = 3000`, so they are the defaults, and a `context.exec` for `wireplumber` and
+  with `priority.session` 3000 and 3100, so they are the defaults (the microphone is above the sink because the
+  sink's monitor is a source too, and pipewire-pulse took `android.monitor` on a tie), and a `context.exec` for `wireplumber` and
   `pipewire-pulse` when they are there (PipeWire starts them once its socket listens; nothing else would order
   them). The pipe module came in PipeWire 0.3.52; an older one (Ubuntu 22.04 has 0.3.48, #794) skips both (they
   are `nofail`), and PcWayland's `pc-audio`, which has the bundle's newer module, reads their `args` from this same
   file and loads them in its own process, with the same names, so they stay the defaults. The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
   containers playing at once, and records the microphone into `.in` only while the source reads it (PcWayland's
   README, "Audio"). PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
-  PipeWire 0.3.48 (Ubuntu 22.04, #794) does not start WirePlumber from this file, and without a session manager its
-  access module never lets a sandboxed client in, so a Flatpak browser plays nothing. The `session manager` and `pulse server` pieces cover that: each `sh` takes a lock
+  WirePlumber 0.4.8 (Ubuntu 22.04, #794) quits right after PipeWire starts it ("failed to start systemd logind
+  monitor: -2", then "disconnected from pipewire") when `sd_login_monitor_new` cannot watch logind's folders, and
+  without a session manager PipeWire's access module never lets a sandboxed client in, so a Flatpak browser plays
+  nothing. No container runs logind, so the init makes those folders empty at every start: WirePlumber then finds
+  the user offline (its Bluetooth monitor stays off; Android owns Bluetooth) and keeps running. The
+  `session manager` and `pulse server` pieces start them when PipeWire did not: each `sh` takes a lock
   (`/run/user/1000/pc-session-manager.lock`, `pc-pulse-server.lock`, with `flock` when the distro has it), waits for
   PipeWire's socket, and starts its helper only when PipeWire has not. A newer PipeWire has started them by then, so
   there is never a second copy. Each start writes a `pc-sound: <program>: ...` line to the session's log,
