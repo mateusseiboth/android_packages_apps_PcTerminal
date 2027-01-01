@@ -182,12 +182,12 @@ allowxperm pc_containerd devpts:chr_file ioctl { unpriv_tty_ioctls TIOCSPTLCK TI
 # ioctl_defines: _IOW(0x94, 9, int), _IOW(0x94, 13, struct file_clone_range), _IOWR(0x94, 54, struct
 # file_dedupe_range)).
 define(`pc_container_file_ioctls', `{
-  FIOCLEX FIONCLEX FIONREAD TCGETS TIOCGWINSZ FS_IOC_GETFLAGS FS_IOC_SETFLAGS FS_IOC_GETVERSION FS_IOC_FIEMAP
+  FIOCLEX FIONCLEX FIONREAD TCGETS TCGETS2 TIOCGWINSZ FS_IOC_GETFLAGS FS_IOC_SETFLAGS FS_IOC_GETVERSION FS_IOC_FIEMAP
   FS_IOC_FSGETXATTR 0x40049409 0x4020940d 0xc0189436
 }')
 allowxperm pc_containerd { pc_linux_data_file tmpfs pc_containerd_tmpfs media_rw_data_file pc_disks_media_file sdcard_type fuse }:{ dir file } ioctl pc_container_file_ioctls;
 # The terminal checks (TCGETS, TIOCGWINSZ) on pipes between the Linux programs (apk, openrc, glib tools).
-allowxperm pc_containerd self:fifo_file ioctl { FIOCLEX FIONCLEX FIONREAD TCGETS TIOCGWINSZ };
+allowxperm pc_containerd self:fifo_file ioctl { FIOCLEX FIONCLEX FIONREAD TCGETS TCGETS2 TIOCGWINSZ };
 
 # cgroups (cgroup.c): /sys/fs/cgroup/pc-containers and one group per container, delegated to the container's root
 # for its systemd (chown of the group and its cgroup.procs, cgroup.subtree_control, cgroup.threads), the limits and
@@ -218,6 +218,10 @@ allow pc_containerd media_rw_data_file:dir { create_dir_perms watch watch_reads 
 # The lazy detach of a volume's clone when it goes away.
 allow pc_containerd { sdcard_type unlabeled pc_disks_media_file }:filesystem unmount;
 allow pc_containerd media_rw_data_file:{ file lnk_file } { create_file_perms watch watch_reads };
+# Lock files made as hard links in the home (the person's files): gnome-keyring, glib, X11 lock files.
+allow pc_containerd media_rw_data_file:file link;
+# The container's login tools open the audit socket to log a session: refused, they go on without.
+dontaudit pc_containerd self:netlink_audit_socket create;
 allow pc_containerd sdcard_type:dir { create_dir_perms watch watch_reads };
 allow pc_containerd sdcard_type:{ file lnk_file } create_file_perms;
 # Disks' mounts (PcDisks, pc_disks_media_file) reach the containers as external volumes too.
