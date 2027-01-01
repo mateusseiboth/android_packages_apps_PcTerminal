@@ -267,7 +267,16 @@ userdebug_or_eng(`
   allow su shell_exec:file entrypoint;
   allow su pc_containerd:fd use;
   allow su pc_containerd:process sigchld;
+  # The transition keeps the rlimits and signal state of the terminal; init-style AT_SECURE is not asked for.
+  allow pc_containerd su:process { rlimitinh siginh };
+  dontaudit pc_containerd su:process noatsecure;
 ')
+# The shell's terminal: pc-containerd gives /dev/pts/N to the shell user (grantpt), and su in that shell hands it to
+# pc-rootd (PcRoot), which gives it to the root shell.
+allow pc_containerd devpts:chr_file setattr;
+allow pc_rootd pc_containerd:fd use;
+# The Android shell looks at /tmp (shell_data_file, which shell.te keeps to a few domains): unused here.
+dontaudit pc_containerd shell_data_file:dir search;
 
 # The Android shell of a terminal of a user other than 0 gets that user's storage (enter_user_storage in
 # sysops_linux.c, issue #744): its own mount namespace, / made a slave (rootfs:dir mounton, above), and /mnt/user/<user>
