@@ -1339,7 +1339,10 @@ directly in a single APK backed by the container chosen in Settings -> **Google 
 - **No container chosen yet:** when the daemon answers `not_found` (Settings -> **Google Antigravity** is Off, or
   the chosen container was deleted), `AntigravityActivity` no longer cancels at once. It asks the person to choose
   one of their containers for Antigravity, or opens the Terminal's Install page to add a distribution (Debian or
-  Ubuntu work well); the choice reappears when the person comes back to Antigravity's window. Picking a container
+  Ubuntu work well). When containers are already installed one of them is checked and **Use** takes it, so the
+  person reuses their Linux instead of installing a second one: with a single container the title is "Use
+  <name> for Google Antigravity, or install a new one", with several a running one is checked first
+  (`AntigravityBridge.findSuggestedContainer`). The choice reappears when the person comes back to Antigravity's window. Picking a container
   turns the Settings switch on for it and the same `start` or `SHARE_DIRECTORY` request carries on. Closing the
   choice answers `RESULT_CANCELED`; a container that fails to start shows a short message and answers the same.
 - **Logs:** every answer other than `RESULT_OK` is logged under the `PcTerminalAntigravity` tag with its reason

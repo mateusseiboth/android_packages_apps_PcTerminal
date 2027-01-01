@@ -19,6 +19,7 @@
     <string name="action_back">Back</string>
     <string name="action_retry">Try again</string>
     <string name="action_ok">OK</string>
+    <string name="action_use">Use</string>
 
     <string name="menu_copy">Copy</string>
     <string name="menu_paste">Paste</string>
@@ -177,6 +178,7 @@
     <string name="setting_antigravity_off">Off</string>
     <string name="setting_antigravity_no_containers">Install a distribution to use it with Antigravity.</string>
     <string name="antigravity_setup_title">Choose a container for Antigravity</string>
+    <string name="antigravity_use_title">Use %1$s for Google Antigravity, or install a new one</string>
     <string name="antigravity_starting">Starting Linux for Antigravity…</string>
     <string name="antigravity_start_failed">Linux did not start. Open the Terminal to check the container.</string>
 </resources>

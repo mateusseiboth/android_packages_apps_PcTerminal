@@ -103,17 +103,21 @@ class AntigravityActivity : Activity() {
     private fun askForContainer() {
         Log.w(TAG, "no container serves Antigravity, asking the person to choose or install one")
         Thread {
-            val names = DaemonConnection.withClient { it.list() }.valueOrNull()?.map { it.name }.orEmpty()
-            runOnUiThread { showContainerChoice(names) }
+            val containers = DaemonConnection.withClient { it.list() }.valueOrNull().orEmpty()
+            val suggested = AntigravityBridge.findSuggestedContainer(containers)
+            runOnUiThread { showContainerChoice(containers.map { it.name }, suggested) }
         }.start()
     }
 
-    private fun showContainerChoice(names: List<String>) {
+    // With containers already there, one of them is checked (the only one, or a running one) and "Use" takes it, so
+    // the person reuses their Linux instead of installing a second one (#776); "Install a distribution" stays.
+    private fun showContainerChoice(names: List<String>, suggested: String?) {
         if (isFinishing || isDestroyed) return
         dialog?.dismiss()
         dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.antigravity_setup_title)
-            .withChoices(names)
+            .setTitle(names.singleOrNull()?.let { getString(R.string.antigravity_use_title, it) }
+                ?: getString(R.string.antigravity_setup_title))
+            .withChoices(names, suggested)
             .setNeutralButton(R.string.action_install) { _, _ -> openInstall() }
             .setNegativeButton(R.string.action_cancel) { _, _ -> onSetupDeclined() }
             .setOnCancelListener { onSetupDeclined() }
@@ -121,9 +125,11 @@ class AntigravityActivity : Activity() {
             .apply { setCanceledOnTouchOutside(false) }
     }
 
-    private fun AlertDialog.Builder.withChoices(names: List<String>): AlertDialog.Builder {
+    private fun AlertDialog.Builder.withChoices(names: List<String>, suggested: String?): AlertDialog.Builder {
         if (names.isEmpty()) return setMessage(R.string.setting_antigravity_no_containers)
-        return setItems(names.toTypedArray()) { _, which -> onContainerChosen(names[which]) }
+        var checked = names.indexOf(suggested).coerceAtLeast(0)
+        return setSingleChoiceItems(names.toTypedArray(), checked) { _, which -> checked = which }
+            .setPositiveButton(R.string.action_use) { _, _ -> onContainerChosen(names[checked]) }
     }
 
     private fun onContainerChosen(name: String) {
