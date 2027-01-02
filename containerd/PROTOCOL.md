@@ -134,7 +134,9 @@ reports (PcDiagnostics puts them in its log zip): at most its last 16 KiB, from 
 `--- /var/tmp/pc-portal.log ---` line, the last 8 KiB of the session's portal log (PcWayland's pc-portal and the
 screen casts it starts write there; the session's pieces otherwise have their output on `/dev/null`), then under a
 `--- /var/tmp/pc-camera.log ---` line the last 8 KiB of the camera bridge's log (PcWayland's pc-camera, see `start`),
-then under a `--- /var/tmp/pc-store.log ---` line the last 8 KiB of the app store's failed tasks (what each printed).
+then under a `--- /var/tmp/pc-store.log ---` line the last 8 KiB of the app store's failed tasks (what each printed),
+then under a `--- /var/tmp/pc-systemd.log ---` line the last 8 KiB of what systemd printed on its console in a container
+started with systemd (see `container_options`).
 Only the caller's Android user's containers, running or not; a container with none of these files (or where they are
 not regular files) is left out. A daemon older than this answers `bad_request`.
 
@@ -196,7 +198,9 @@ that are not running (see `start`) before the command.
   is attached to the reply**. `rows`/`cols` (optional, default 24x80) set its size. When `false`, stdin,
   stdout and stderr are `/dev/null` and nothing is attached.
 
-Default environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin` (the X11 bundle last), `HOME`, `USER`,
+Default environment: `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/run/pc-x11/bin`
+(`DEFAULT_PATH` of `src/runtime.h`, the games folders included since Debian and Ubuntu put games there; a `PATH`
+set in the container's `/etc/environment` replaces everything before the X11 bundle, which stays last), `HOME`, `USER`,
 `LOGNAME`, `SHELL`, `LANG` (`<locale>.UTF-8` of the stored settings when the container has that locale, else
 `C.UTF-8`), `TERM=xterm-256color` (with `pty`), `XDG_RUNTIME_DIR=/run/user/<uid>`,
 `WAYLAND_DISPLAY=/run/pc-wayland/wayland-0`, `XDG_SESSION_TYPE=wayland`, `QT_QPA_PLATFORM=wayland;xcb`,
@@ -460,7 +464,8 @@ version: 1 gives the fields up to `categories`, exactly as before, 2 adds the re
 entry. A daemon older than this ignores both and answers version 1: clients fall back to `argv`.
 
 - Only `Type=Application` entries with `Name` and `Exec`, without `Hidden=true`, whose `TryExec` program
-  exists (an absolute path, or found in the default `PATH` of `exec` plus Flatpak's `exports/bin`), and
+  exists (an absolute path, or found in the `PATH` of `exec`, the container's `/etc/environment` one when it
+sets it, plus Flatpak's `exports/bin`), and
   without `OnlyShowIn` (containers have no `XDG_CURRENT_DESKTOP`, so `NotShowIn` hides nothing).
   `NoDisplay=true` ones only with `all`. Sorted by `id`.
 - `id` is the desktop file id (file name without `.desktop`).

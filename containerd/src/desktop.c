@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "inroot.h"
+#include "runtime.h"
 
 #define ENTRY_MAX 65536
 #define LINE_MAX_BYTES 16384
@@ -490,21 +491,32 @@ static int read_place(const struct app_places *p, const char *path, char *out, s
 	return n > 0 ? 0 : -1;
 }
 
-/* TryExec: a program the app needs, by absolute path or in the default PATH (PROTOCOL.md, "exec"). */
-static const char *const PATH_DIRS[] = { "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin",
-					 "/var/lib/flatpak/exports/bin", "/var/lib/flatpak-user/exports/bin" };
-
-static int has_program(const struct app_places *p, const char *program)
+/* Whether a folder of the colon list has that program. */
+static int has_program_in(const struct app_places *p, const char *dirs, const char *program)
 {
 	char path[1024];
-	if (!*program || strchr(program, '/'))
-		return !*program || is_regular_place(p, program, 1);
-	for (size_t i = 0; i < sizeof PATH_DIRS / sizeof *PATH_DIRS; i++) {
-		snprintf(path, sizeof path, "%s/%s", PATH_DIRS[i], program);
-		if (is_regular_place(p, path, 1))
+	for (const char *dir = dirs; *dir;) {
+		size_t len = strcspn(dir, ":");
+		snprintf(path, sizeof path, "%.*s/%s", (int)len, dir, program);
+		if (len && is_regular_place(p, path, 1))
 			return 1;
+		dir += len + (dir[len] == ':');
 	}
 	return 0;
+}
+
+/* TryExec: a program the app needs, by absolute path or in the PATH a launch gets (the container's /etc/environment
+ * PATH, else DEFAULT_PATH: PROTOCOL.md, "exec"), or where Flatpak exports its apps' commands. */
+static int has_program(const struct app_places *p, const char *program)
+{
+	static char environment[8192];
+	char path[EXEC_PATH_MAX];
+	if (!*program || strchr(program, '/'))
+		return !*program || is_regular_place(p, program, 1);
+	read_place(p, "/etc/environment", environment, sizeof environment);
+	find_environment(environment, "PATH", path, sizeof path);
+	return has_program_in(p, *path ? path : DEFAULT_PATH, program) ||
+	       has_program_in(p, "/var/lib/flatpak/exports/bin:/var/lib/flatpak-user/exports/bin", program);
 }
 
 /* The XDG data folders, best first: XDG_DATA_HOME, XDG_DATA_DIRS (both from the container's
@@ -531,23 +543,6 @@ static void add_data_dir(struct data_dirs *d, const char *home, const char *dir)
 		if (!strcmp(d->dirs[i], path))
 			return;
 	snprintf(d->dirs[d->count++], sizeof d->dirs[0], "%s", path);
-}
-
-/* KEY=value or KEY="value" of /etc/environment (pam_env's simple form); "" when not set. */
-static void find_environment(const char *text, const char *key, char *out, size_t cap)
-{
-	size_t n = strlen(key);
-	*out = 0;
-	for (const char *p = text; *p;) {
-		size_t len = strcspn(p, "\n");
-		if (!strncmp(p, key, n) && p[n] == '=') {
-			const char *v = p + n + 1;
-			size_t vlen = len - n - 1;
-			int quoted = vlen >= 2 && (*v == '"' || *v == '\'') && v[vlen - 1] == *v;
-			snprintf(out, cap, "%.*s", (int)(vlen - 2 * quoted), v + quoted);
-		}
-		p += len + (p[len] == '\n');
-	}
 }
 
 static void add_dir_list(struct data_dirs *d, const char *home, const char *list)

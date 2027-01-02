@@ -28,10 +28,12 @@
 
 #include "accounts.h"
 #include "cgroup.h"
+#include "console.h"
 #include "container_files.h"
 #include "ids.h"
 #include "inroot.h"
 #include "json.h"
+#include "runtime.h"
 #include "sys_compat.h"
 
 #ifdef __ANDROID__
@@ -449,9 +451,62 @@ static void exec_systemd(void)
 {
 	static char arg0[] = "/sbin/init";
 	static char *const argv[] = { arg0, NULL };
-	static char *const envp[] = { "container=pc-containerd", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", NULL };
+	static char *const envp[] = { "container=pc-containerd", "PATH=" DEFAULT_PATH, NULL };
 	for (size_t i = 0; i < sizeof SYSTEMD_PATHS / sizeof *SYSTEMD_PATHS; i++)
 		execve(SYSTEMD_PATHS[i], argv, envp);
+}
+
+/* The copier of systemd's console: in the session group, which the daemon's processes join (cgroup v2 keeps processes
+ * out of a group whose children use controllers, and systemd's init.scope would have them there). It keeps a slave
+ * open, so a console closed between systemd's writes is no end; a hangup (EIO) is waited out. */
+static void run_console_copier(int master, int slave)
+{
+	struct console_copy c = { master, -1, 0, CONSOLE_LOG_MAX };
+	prctl(PR_SET_NAME, "pc-console");
+	int group = open("/sys/fs/cgroup/" SESSION_SUBGROUP "/cgroup.procs", O_WRONLY | O_CLOEXEC);
+	if (group >= 0 && write(group, "0", 1) < 0)
+		errno = 0;
+	if (group >= 0)
+		close(group);
+	c.log = open("/" SYSTEMD_LOG, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+	(void)slave; /* held open for the copier's whole life */
+	for (;;) {
+		struct timespec step = { 0, 200 * 1000 * 1000 };
+		copy_console(&c);
+		nanosleep(&step, NULL);
+	}
+}
+
+/* 0 in the init once the copier runs, -1 when it could not be forked. */
+static int fork_copier(int master, int slave)
+{
+	pid_t copier = fork();
+	if (copier == 0)
+		run_console_copier(master, slave);
+	return copier < 0 ? -1 : 0;
+}
+
+/* systemd's console (console.h): a terminal of the container's devpts bound on /dev/console and on its stdout and
+ * stderr, copied into SYSTEMD_LOG. Without it systemd still starts, with no trace of its boot. */
+static void attach_systemd_console(void)
+{
+	char slave_path[64];
+	int master = open_console_pty(slave_path, sizeof slave_path), slave = -1;
+	int console = open("/dev/console", O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (console >= 0)
+		close(console);
+	if (master >= 0)
+		slave = open(slave_path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+	/* The copier first: a console nobody reads would stop systemd once the terminal's buffer is full. */
+	int is_copied = slave >= 0 && !fork_copier(master, slave);
+	if (master >= 0)
+		close(master);
+	if (is_copied && !mount(slave_path, "/dev/console", NULL, MS_BIND, NULL)) {
+		dup2(slave, 1);
+		dup2(slave, 2);
+	}
+	if (slave >= 0)
+		close(slave);
 }
 
 /* pid 1 of the container: sets it up, says so on status, then becomes the init. */
@@ -468,6 +523,8 @@ static void run_container(const struct sys_env *env, const struct start_spec *sp
 		dup2(null, fd);
 	setsid();
 	umask(022);
+	if (spec->is_systemd)
+		attach_systemd_console();
 	if (spec->is_systemd)
 		exec_systemd();
 	run_init();
@@ -608,7 +665,7 @@ static int open_pty(const struct exec_spec *spec, int *slave)
 /* execve over the PATH of envp, like a shell would. */
 static void exec_command(char *const *argv, char *const *envp)
 {
-	const char *path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+	const char *path = DEFAULT_PATH;
 	for (char *const *e = envp; *e; e++)
 		path = !strncmp(*e, "PATH=", 5) ? *e + 5 : path;
 	if (strchr(argv[0], '/')) {

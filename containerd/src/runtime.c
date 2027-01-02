@@ -65,19 +65,36 @@ static int set_var(struct env_builder *b, const char *key, const char *value)
 	return 0;
 }
 
+void find_environment(const char *text, const char *key, char *out, size_t cap)
+{
+	size_t n = strlen(key);
+	*out = 0;
+	for (const char *p = text; *p;) {
+		size_t len = strcspn(p, "\n");
+		if (!strncmp(p, key, n) && p[n] == '=') {
+			const char *v = p + n + 1;
+			size_t vlen = len - n - 1;
+			int quoted = vlen >= 2 && (*v == '"' || *v == '\'') && v[vlen - 1] == *v;
+			snprintf(out, cap, "%.*s", (int)(vlen - 2 * quoted), v + quoted);
+		}
+		p += len + (p[len] == '\n');
+	}
+}
+
 int build_exec_env(struct exec_env *e, const struct env_input *in, const char *const *keys, const char *const *values, int count)
 {
-	char runtime_dir[32], bus[64], pulse[64], cursor_size[16];
+	char runtime_dir[32], bus[64], pulse[64], cursor_size[16], path[EXEC_PATH_MAX + 32];
 	struct env_builder b = { e, 0 };
 	e->count = 0;
 	e->vars[0] = NULL;
 	snprintf(runtime_dir, sizeof runtime_dir, "/run/user/%u", in->uid);
 	snprintf(bus, sizeof bus, "unix:path=%s/bus", runtime_dir);
 	snprintf(pulse, sizeof pulse, "unix:%s/pulse/native", runtime_dir);
+	/* The X11 bundle last: a distro's own programs always come first. */
+	snprintf(path, sizeof path, "%s:/run/pc-x11/bin", in->path && *in->path ? in->path : DEFAULT_PATH);
 	snprintf(cursor_size, sizeof cursor_size, "%d", in->cursor_size > 0 ? in->cursor_size : DEFAULT_CURSOR_SIZE);
 	const char *const DEFAULTS[][2] = {
-		/* The X11 bundle last: a distro's own programs always come first. */
-		{ "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin" },
+		{ "PATH", path },
 		{ "HOME", in->home },
 		{ "USER", in->user },
 		{ "LOGNAME", in->user },

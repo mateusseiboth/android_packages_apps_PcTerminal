@@ -21,6 +21,7 @@
 #include "cgroup.h"
 #include "ids.h"
 #include "inroot.h"
+#include "runtime.h"
 #include "settings.h"
 #include "switches.h"
 
@@ -39,16 +40,16 @@
 /* Where the X11 bundle is mounted in every container (mounts.c). */
 #define BUNDLE_ROOT "/run/pc-x11"
 
-/* Where a program's name is looked up in the rootfs, as the PATH of the exec environment would. */
-static const char *const PROGRAM_DIRS[] = { "usr/local/bin", "usr/bin", "bin", "usr/sbin", "sbin" };
-
-/* An executable file of that name, as an absolute path inside the container; -1 when there is none. */
+/* An executable file of that name in the rootfs, looked up as the default PATH of the exec environment would
+ * (DEFAULT_PATH), as an absolute path inside the container; -1 when there is none. */
 static int find_program(int root, const char *name, char *out, size_t cap)
 {
 	char rel[PATH_MAX];
 	struct stat st;
-	for (size_t i = 0; i < sizeof PROGRAM_DIRS / sizeof *PROGRAM_DIRS; i++) {
-		snprintf(rel, sizeof rel, "%s/%s", PROGRAM_DIRS[i], name);
+	for (const char *dir = DEFAULT_PATH; *dir;) {
+		size_t len = strcspn(dir, ":");
+		snprintf(rel, sizeof rel, "%.*s/%s", (int)len - 1, dir + 1, name);
+		dir += len + (dir[len] == ':');
 		int fd = open_in_root(root, rel, O_PATH, 0);
 		int is_program = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && (st.st_mode & 0111);
 		if (fd >= 0)
@@ -653,10 +654,16 @@ static int is_antigravity_off(const struct session_target *t)
 static const char *const AUDIO_HELPERS[] = { "wireplumber", "pipewire-pulse" };
 
 /* The container's own pipes (audio.h): the compositor plays each container on an AudioTrack of its own, so
- * Android mixes them, and records the microphone only while the source reads (a Linux app captures). */
+ * Android mixes them, and records the microphone only while the source reads (a Linux app captures). PcWayland's
+ * pc-audio (x11/pc-audio/tunnels.cc) reads the pipe tunnels' args from this file and loads them in its own process
+ * when PipeWire has no pipe tunnel module (before 0.3.52): this file is their only source, nofail keeps that
+ * PipeWire starting. */
 static const char AUDIO_MODULES[] =
 	"# pc-containerd writes this file before it starts PipeWire (README, \"Session\").\n"
 	"# The default sink and source are the compositor's pipes: Android plays and records them.\n"
+	"# The microphone's priority is above the sink's, whose monitor is a source too.\n"
+	"# PipeWire before 0.3.52 has no pipe tunnel module: PcWayland's pc-audio loads these\n"
+	"# pipe tunnels in its own process, with these args.\n"
 	"context.modules = [\n"
 	"    {   name = libpipewire-module-pipe-tunnel\n"
 	"        args = {\n"
@@ -685,7 +692,7 @@ static const char AUDIO_MODULES[] =
 	"            node.name = android-mic\n"
 	"            stream.props = {\n"
 	"                node.description = \"Android microphone\"\n"
-	"                priority.session = 3000\n"
+	"                priority.session = 3100\n"
 	"            }\n"
 	"        }\n"
 	"        flags = [ nofail ]\n"
@@ -720,6 +727,54 @@ static int write_audio_conf(const struct session_target *t)
 	int failed = write(fd, text, len) != (ssize_t)len || fchmod(fd, 0644) || t->ops->chown_at(NULL, fd, "", t->id_base, t->id_base);
 	close(fd);
 	return failed ? -1 : 0;
+}
+
+/* ---- PipeWire's helpers, when PipeWire did not start them ----------------------------------------- */
+
+/* Without a session manager PipeWire's access module never lets a sandboxed client in (a Flatpak Firefox plays
+ * nothing, #794). The context.exec above starts them where the distro's PipeWire runs it (0.3.48 does; WirePlumber
+ * 0.4.8 stays up there only with logind's folders, container_files.c). For a PipeWire that did not start one, each
+ * helper gets a sh, as the container's user,
+ * that waits for PipeWire's socket, gives PipeWire a moment to start its own, and starts it only when no process of
+ * those names (comm, 15 bytes) runs by then. The lock keeps two rounds from starting two; the line goes to the
+ * session's log. A newer PipeWire has started them by then and the sh ends. */
+static const char SOUND_HELPER_SCRIPT[] =
+	"r=/run/user/%u p=%s\n"
+	"exec 9>$r/pc-%s.lock\n"
+	"command -v flock >/dev/null 2>&1 && { flock -n 9 || exit 0; }\n"
+	"true >>/" SESSION_LOG " 2>/dev/null && exec >>/" SESSION_LOG " 2>&1\n"
+	"i=0\n"
+	"while [ $i -lt 30 ] && ! [ -S $r/pipewire-0 ]; do sleep 1; i=$((i + 1)); done\n"
+	"[ -S $r/pipewire-0 ] || { echo \"pc-sound: $p: not started, PipeWire did not start\"; exit 0; }\n"
+	"sleep 3\n"
+	"for f in /proc/[0-9]*/comm; do { read -r n <$f; } 2>/dev/null || continue; case $n in %s) exit 0 ;; esac; done\n"
+	"echo \"pc-sound: $p: started, PipeWire did not start it $(date '+%%F %%T' 2>/dev/null)\"\n"
+	"exec 9>&-\n"
+	"exec \"$p\"\n";
+
+static void add_sound_helper(struct command *c, program_paths paths, const char *lock, const char *names)
+{
+	add_arg(c, "%s", paths[0]);
+	add_arg(c, "-c");
+	add_arg(c, SOUND_HELPER_SCRIPT, CONTAINER_USER_ID, paths[1], lock, names);
+}
+
+/* WirePlumber, else PipeWire's older pipewire-media-session. */
+static void build_session_manager(struct command *c, program_paths paths)
+{
+	add_sound_helper(c, paths, "session-manager", "wireplumber|pipewire-media-*");
+}
+
+/* Either pulse server serves PulseAudio programs. */
+static void build_pulse_server(struct command *c, program_paths paths)
+{
+	add_sound_helper(c, paths, "pulse-server", "pipewire-pulse|pulseaudio");
+}
+
+static int is_pipewire_missing(const struct session_target *t)
+{
+	char path[PROGRAM_PATH_MAX];
+	return find_program(t->root_fd, "pipewire", path, sizeof path) != 0;
 }
 
 /* ---- the pieces ---------------------------------------------------------------------------- */
@@ -764,6 +819,11 @@ static const struct piece PIECES[] = {
 	{ "portal", { "pc-portal" }, { { { "pc-portal" }, build_portal, 1 } }, NULL, 0, NULL },
 	{ "screen-reader", { "orca" }, { { { "orca" }, build_screen_reader, 0 } }, NULL, 0, is_screen_reader_off },
 	{ "sound", { "pipewire" }, { { { "pipewire" }, build_pipewire, 0 } }, write_audio_conf, 0, NULL },
+	{ "session-manager",
+	  { "wireplumber", "pipewire-media-session" },
+	  { { { "sh", "wireplumber" }, build_session_manager, 0 }, { { "sh", "pipewire-media-session" }, build_session_manager, 0 } },
+	  NULL, 0, is_pipewire_missing },
+	{ "pulse-server", { "pipewire-pulse", "pulseaudio" }, { { { "sh", "pipewire-pulse" }, build_pulse_server, 0 } }, NULL, 0, is_pipewire_missing },
 	{ "camera", { "pc-camera" }, { { { "pc-camera" }, build_camera, 1 } }, NULL, 0, NULL },
 	{ "audio", { "pc-audio" }, { { { "pc-audio" }, build_audio, 1 } }, NULL, 0, is_audio_left_to_portal },
 	{ "x11",

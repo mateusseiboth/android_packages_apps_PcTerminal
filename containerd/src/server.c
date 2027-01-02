@@ -23,6 +23,7 @@
 #include "backup.h"
 #include "basepkgs.h"
 #include "cgroup.h"
+#include "console.h"
 #include "desktop.h"
 #include "devices.h"
 #include "switches.h"
@@ -781,6 +782,7 @@ struct exec_request {
 	struct pc_settings settings;
 	char lang[48];
 	int has_fcitx5;
+	char path[EXEC_PATH_MAX];
 	struct exec_env env;
 };
 
@@ -870,7 +872,7 @@ static const char *read_env(struct request *q, struct exec_request *x)
 		values[n++] = m->str;
 	}
 	struct env_input in = { x->account, x->uid, x->home, x->shell, x->use_pty, x->lang, x->settings.cursor_size, x->storage,
-				x->has_fcitx5 };
+				x->has_fcitx5, x->path };
 	return build_exec_env(&x->env, &in, keys, values, n) ? fail(q, "bad_request", "env has a name that is not valid") : NULL;
 }
 
@@ -894,7 +896,19 @@ static int has_fcitx5(int root)
 	return 0;
 }
 
-/* Android's settings and the LANG they give in this container (settings.h), and its input method. */
+/* The PATH the container's /etc/environment sets (Ubuntu's does), "" when none: the launch's PATH (#794). */
+static void read_environment_path(int root, char *out, size_t cap)
+{
+	static char environment[8192];
+	int fd = root >= 0 ? open_in_root(root, "etc/environment", O_RDONLY | O_NONBLOCK, 0) : -1;
+	ssize_t n = fd >= 0 ? read(fd, environment, sizeof environment - 1) : -1;
+	environment[n > 0 ? n : 0] = 0;
+	if (fd >= 0)
+		close(fd);
+	find_environment(environment, "PATH", out, cap);
+}
+
+/* Android's settings and the LANG they give in this container (settings.h), its input method and its PATH. */
 static void read_exec_settings(struct request *q, const struct container *c, struct exec_request *x)
 {
 	char path[PATH_MAX];
@@ -903,6 +917,7 @@ static void read_exec_settings(struct request *q, const struct container *c, str
 	int root = open_rootfs(q, c);
 	build_lang(root, &x->settings, x->lang, sizeof x->lang);
 	x->has_fcitx5 = has_fcitx5(root);
+	read_environment_path(root, x->path, sizeof x->path);
 	if (root >= 0)
 		close(root);
 }
@@ -962,7 +977,8 @@ static int build_session_target(struct request *q, const struct container *c, st
 	set_account(&x, c, 0);
 	read_shell(q, c, &x);
 	read_exec_settings(q, c, &x);
-	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage, x.has_fcitx5 };
+	struct env_input in = { x.account, x.uid, x.home, x.shell, 0, x.lang, x.settings.cursor_size, x.storage, x.has_fcitx5,
+				x.path };
 	int root = open_rootfs(q, c);
 	build_exec_cgroup_path(q, c, cgroup_dir, sizeof cgroup_dir);
 	*t = (struct session_target){ q->s->env, q->s->ops, root, cgroup_dir, find_running_init(q, c->name), c->id_base, x.env.vars, x.home,
@@ -1205,20 +1221,23 @@ static const char *read_log_tail(int root, const char *rel, char *out, size_t ca
 }
 
 /* The container's logs for Diagnostics, in this order: its sound and graphics log (basepkgs.h), the session's (autostart.h,
- * the portal's), PcWayland's camera bridge's (x11/pc-camera writes it), then the app store's failed tasks (the app's
- * StoreErrors writes it, #735). Each but the first comes under a "--- /<path> ---" line. */
+ * the portal's), PcWayland's camera bridge's (x11/pc-camera writes it), the app store's failed tasks (the app's
+ * StoreErrors writes it, #735), then systemd's console (console.h, #799). Each but the first comes under a
+ * "--- /<path> ---" line. */
 #define CAMERA_LOG "var/tmp/pc-camera.log"
 #define CAMERA_LOG_TAIL 8192
 #define STORE_LOG "var/tmp/pc-store.log"
 #define STORE_LOG_TAIL 8192
+#define SYSTEMD_LOG_TAIL 8192
 static const struct {
 	const char *rel;
 	size_t tail; /* at most BASE_LOG_TAIL */
 } CONTAINER_LOGS[] = { { BASE_LOG, BASE_LOG_TAIL },
 		       { SESSION_LOG, PORTAL_LOG_TAIL },
 		       { CAMERA_LOG, CAMERA_LOG_TAIL },
-		       { STORE_LOG, STORE_LOG_TAIL } };
-#define CONTAINER_LOGS_MAX (BASE_LOG_TAIL + PORTAL_LOG_TAIL + CAMERA_LOG_TAIL + STORE_LOG_TAIL + 256)
+		       { STORE_LOG, STORE_LOG_TAIL },
+		       { SYSTEMD_LOG, SYSTEMD_LOG_TAIL } };
+#define CONTAINER_LOGS_MAX (BASE_LOG_TAIL + PORTAL_LOG_TAIL + CAMERA_LOG_TAIL + STORE_LOG_TAIL + SYSTEMD_LOG_TAIL + 256)
 
 /* NULL when the container has none of them. */
 static const char *read_container_logs(struct request *q, const struct container *c, char *out, size_t cap)

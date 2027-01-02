@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "runtime.h"
+
 struct base_profile {
 	const char *prepare;  /* shell, before the first package command; may be empty */
 	const char *refresh;  /* the package lists (and, on Arch, the keyring the packages are checked with) */
@@ -239,7 +241,7 @@ int build_base_script(const struct base_profile *p, int is_waited, char *out, si
 			 "exec >/" BASE_LOG " 2>&1\n"
 			 FAIL_FUNCTIONS
 			 "set -x\n"
-			 "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "export HOME=/root PATH=" DEFAULT_PATH "\n"
 			 "exec 9>/run/pc-base-packages.lock\n"
 			 "%s"
 			 "rm -f /" BASE_DONE " /" BASE_FAILED "\n"
@@ -275,7 +277,7 @@ int build_updates_script(const struct base_profile *p, int is_upgrade, char *out
 			 "exec 9>/run/pc-updates.lock\n"
 			 "command -v flock >/dev/null 2>&1 && { flock -n 9 || exit 0; }\n"
 			 "exec >/" UPDATES_LOG " 2>&1\n"
-			 "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "export HOME=/root PATH=" DEFAULT_PATH "\n"
 			 "d=/" UPDATES_DIR "\n"
 			 "fail() { rm -f $d/state; exit 1; }\n"
 			 "echo %s > $d/state\n"
@@ -322,7 +324,7 @@ int build_ssh_install_script(const struct base_profile *p, char *out, size_t cap
 			 "  fail() { exit $1; }\n"
 			 "  exec >/var/log/pc-antigravity-ssh.log 2>&1\n"
 			 "  set -x\n"
-			 "  export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+			 "  export HOME=/root PATH=" DEFAULT_PATH "\n"
 			 "  exec 9>/run/pc-base-packages.lock\n"
 			 "  command -v flock >/dev/null 2>&1 && flock 9\n"
 			 "  %s\n"

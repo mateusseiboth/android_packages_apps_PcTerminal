@@ -15,6 +15,7 @@
 #include "inroot.h"
 #include "json.h"
 #include "mounts.h"
+#include "runtime.h"
 #include "util.h"
 
 #define ACCOUNT_TEXT_MAX (1 << 18)
@@ -122,7 +123,7 @@ int build_antigravity_sshd_config(const char *user, int port, char *out, size_t 
 			 "UsePAM no\n"
 			 "Subsystem sftp internal-sftp\n"
 			 "AcceptEnv LANG LC_*\n"
-			 "SetEnv PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/run/pc-x11/bin\n",
+			 "SetEnv PATH=" DEFAULT_PATH ":/run/pc-x11/bin\n",
 			 listen_port, allow);
 	return n < 0 || (size_t)n >= cap ? -1 : 0;
 }

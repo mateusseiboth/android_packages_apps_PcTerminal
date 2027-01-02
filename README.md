@@ -104,7 +104,8 @@ maps, then the child forks the container's pid 1, which:
 3. `pivot_root`s into it, sets the host name to the container's name,
 4. writes the person's account, sudo rule, `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf` (from the
    network's name servers the app sends), `/run/user` (0755) and `/run/user/<uid>` (0700, owned by its user),
-   `/tmp/.X11-unix` (1777, without the last run's `/tmp/.X0-lock` and `X0` socket),
+   `/tmp/.X11-unix` (1777, without the last run's `/tmp/.X0-lock` and `X0` socket), and logind's empty
+   `/run/systemd/{seats,sessions,users,machines}` (0755; see "Sound"),
 5. becomes a small init: it reaps orphans and, on SIGTERM, sends SIGTERM to everything, waits 5 s and exits
    (the kernel then ends the pid namespace).
 
@@ -182,6 +183,8 @@ Host trials (`--rootless`) map only container root, so they start no session.
 | Arch's package keyring (as root, once) | `sh -c` with `pacman-key --init && pacman-key --populate`, as root with `HOME=/root` and a private `/etc/pacman.d/gnupg`, until the keyring has `trustdb.gpg` and a public keyring | `pacman-key` (Arch) |
 | sound and graphics packages (as root, until they are in) | `sh -c` with the distribution's script (below, "Sound and graphics"), while the container has `/var/lib/pc-containerd/base-packages.todo` or its `base-packages.done` lacks the stamp of today's list, at most once per start | the package manager and a network |
 | sound | `pipewire`, which starts `wireplumber` and `pipewire-pulse` | `pipewire`, `wireplumber`, `pipewire-pulseaudio` / `pipewire`, `wireplumber`, `pipewire-pulse` / the same as Debian |
+| session manager | `sh -c` that waits up to 30 seconds for `/run/user/1000/pipewire-0`, then 3 more for PipeWire to start its own, and starts `wireplumber` (else `pipewire-media-session`) only when no process named `wireplumber` or `pipewire-media-*` runs by then (#794) | `sh`, `pipewire`, and `wireplumber` or `pipewire-media-session` |
+| pulse server | the same `sh -c` for `pipewire-pulse`, when neither `pipewire-pulse` nor `pulseaudio` runs | `sh`, `pipewire`, `pipewire-pulse` |
 | cameras | `/run/pc-x11/bin/pc-camera`, Android's cameras as PipeWire camera nodes (PcWayland's `x11/pc-camera`; it waits for PipeWire and the bridge, and logs to `/var/tmp/pc-camera.log`) | nothing: the X11 bundle, and PipeWire for apps to see them |
 | Android's sound devices | `/run/pc-x11/bin/pc-audio`, Android's outputs and inputs as PipeWire sinks and sources (PcWayland's `x11/pc-audio`). pc-portal starts it itself with its log, so this piece is skipped while the portal is starting in the same round; it starts pc-audio only when the portal already ran without it (it ended, or the portal left because another one serves the bus) or the bundle has no portal. A second pc-audio finds its lock taken and ends | nothing: the X11 bundle, and PipeWire |
 | X11 | `/run/pc-x11/bin/xwayland-satellite :0`, running the bundle's Xwayland (glamor, DRI3, GLX: OpenGL apps on the GPU) | nothing: the X11 bundle |
@@ -195,11 +198,24 @@ Host trials (`--rootless`) map only container root, so they start no session.
   at all. Before it starts PipeWire the daemon writes `/etc/pipewire/pipewire.conf.d/pc-android.conf` (owned by
   container root, 0644): `libpipewire-module-pipe-tunnel` as a sink named `android` (S16LE, 48 kHz, `[ FL FR ]`)
   writing `<name>.out` and as a source named `android-mic` (S16LE, 48 kHz, `[ MONO ]`) reading `<name>.in`, both
-  with `priority.session = 3000`, so they are the defaults, and a `context.exec` for `wireplumber` and
+  with `priority.session` 3000 and 3100, so they are the defaults (the microphone is above the sink because the
+  sink's monitor is a source too, and pipewire-pulse took `android.monitor` on a tie), and a `context.exec` for `wireplumber` and
   `pipewire-pulse` when they are there (PipeWire starts them once its socket listens; nothing else would order
-  them). The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
+  them). The pipe module came in PipeWire 0.3.52; an older one (Ubuntu 22.04 has 0.3.48, #794) skips both (they
+  are `nofail`), and PcWayland's `pc-audio`, which has the bundle's newer module, reads their `args` from this same
+  file and loads them in its own process, with the same names, so they stay the defaults. The compositor plays each container's `.out` on an `AudioTrack` of its own, so Android mixes two
   containers playing at once, and records the microphone into `.in` only while the source reads it (PcWayland's
   README, "Audio"). PulseAudio programs reach `pipewire-pulse` at `/run/user/1000/pulse/native` (`PULSE_SERVER`).
+  WirePlumber 0.4.8 (Ubuntu 22.04, #794) quits right after PipeWire starts it ("failed to start systemd logind
+  monitor: -2", then "disconnected from pipewire") when `sd_login_monitor_new` cannot watch logind's folders, and
+  without a session manager PipeWire's access module never lets a sandboxed client in, so a Flatpak browser plays
+  nothing. No container runs logind, so the init makes those folders empty at every start: WirePlumber then finds
+  the user offline (its Bluetooth monitor stays off; Android owns Bluetooth) and keeps running. The
+  `session manager` and `pulse server` pieces start them when PipeWire did not: each `sh` takes a lock
+  (`/run/user/1000/pc-session-manager.lock`, `pc-pulse-server.lock`, with `flock` when the distro has it), waits for
+  PipeWire's socket, and starts its helper only when PipeWire has not. A newer PipeWire has started them by then, so
+  there is never a second copy. Each start writes a `pc-sound: <program>: ...` line to the session's log,
+  `/var/tmp/pc-portal.log`.
 - **Cameras.** The `cameras` piece gives PipeWire apps (browsers through the camera portal, OBS, GNOME's Snapshot,
   anything on libcamera's or PipeWire's camera API) Android's cameras, the built-in ones included. Apps that only open
   `/dev/video*` themselves (V4L2 directly: Cheese without PipeWire, old Skype, `ffmpeg -f v4l2`) do not get Android's
@@ -212,7 +228,9 @@ Host trials (`--rootless`) map only container root, so they start no session.
   each with its libraries and its own `ld.so` (`packages/apps/PcWayland/x11`), so they run on any distro and libc,
   `xdg-open`, a shell script, and the portal's data (`share/xdg-desktop-portal`, pc-portal's D-Bus service, the
   "Android" desktop entry).
-  `/run/pc-x11/bin` ends the default `PATH`, which is how the bundle's satellite finds its Xwayland.
+  `/run/pc-x11/bin` ends the default `PATH`, which is how the bundle's satellite finds its Xwayland. Before it
+  comes the container's own `PATH`: the one its `/etc/environment` sets (Ubuntu's does), else Debian's default with
+  `/usr/games` and `/usr/local/games`, where Debian and Ubuntu install games (`Exec=openttd`, #794).
 - **Links and files to Android.** The bundle's `xdg-open` hands a URL (http, https, mailto) or a file or folder of
   the home to the compositor, which opens it in Android: the default browser, the app of the file's type, Files
   for a folder (PcWayland's README, "Opening links and files"). It is last in `PATH`, so a distro with its own
@@ -364,7 +382,8 @@ How it runs:
 - **The log reaches Diagnostics**: `base_logs` (PROTOCOL.md) gives the last 16 KiB of every container's log, and
   PcDiagnostics puts them in its log zip as `containers/<name>.txt`. The end of the session's portal log
   (`/var/tmp/pc-portal.log`: pc-portal and its screen casts) follows it there, then the camera bridge's log and the
-  app store's failed tasks (`/var/tmp/pc-store.log`, see "App store").
+  app store's failed tasks (`/var/tmp/pc-store.log`, see "App store"), then systemd's console
+  (`/var/tmp/pc-systemd.log`, see "systemd").
 - **Without a network, or when it fails**, the container is still created and works. The shell opens as usual, a note says so, and the
   container keeps `/var/lib/pc-containerd/base-packages.todo`: the session's `base-packages` piece runs the same
   script in the background, once at each start of the container, until it works (it removes the file and writes
@@ -835,7 +854,11 @@ started by hand). The daemon gives the container's group to the container's root
 `cgroup.subtree_control`, `cgroup.threads` and the folder: systemd's delegation) and makes `pc-session` below it, which
 the processes the daemon starts (shells, `exec`, session pieces) join, since cgroup v2 keeps processes out of a group
 whose controllers its children use. The init does its setup as always, then `execve`s `/usr/lib/systemd/systemd` or
-`/lib/systemd/systemd` as `/sbin/init` with `container=pc-containerd`; a rootfs without systemd keeps pc-init. The
+`/lib/systemd/systemd` as `/sbin/init` with `container=pc-containerd`; a rootfs without systemd keeps pc-init. Before
+that it gives systemd a console, as container managers do: a terminal of the container's own devpts bound on
+`/dev/console` and on systemd's stdout and stderr (`src/console.c`). systemd prints its boot, and why it stops, only
+there; a process of `pc-session` (`pc-console`) copies what the terminal gets into `/var/tmp/pc-systemd.log`, rewritten
+at every start and at most 256 KiB, whose end Diagnostics collects (`base_logs`, #799). The
 daemon finds systemd in `init.scope` (it looks in the groups below the container's), `stop` sends it SIGRTMIN+3
 (signal 37, systemd's halt; SIGTERM makes it re-execute itself) and then `cgroup.kill`. The session's bus piece is
 left out when the distro has `dbus.socket`, as systemd starts the distro's own bus. The containers still share
