@@ -220,8 +220,14 @@ allow pc_containerd { sdcard_type unlabeled pc_disks_media_file }:filesystem unm
 allow pc_containerd media_rw_data_file:{ file lnk_file } { create_file_perms watch watch_reads };
 # Lock files made as hard links in the home (the person's files): gnome-keyring, glib, X11 lock files.
 allow pc_containerd media_rw_data_file:file link;
-# The container's login tools open the audit socket to log a session: refused, they go on without.
-dontaudit pc_containerd self:netlink_audit_socket create;
+# The container's login and account tools open the audit socket to log what they do. shadow's groupadd and useradd
+# abort when the socket cannot be made ("Cannot open audit interface"): Debian's pipewire package could not add its
+# group and the sound packages stayed unconfigured (enforcing VM, cycle 23). The socket is made; what they send is
+# refused, and the kernel takes audit messages only from the initial user namespace anyway.
+allow pc_containerd self:netlink_audit_socket create;
+dontaudit pc_containerd self:netlink_audit_socket { read write nlmsg_relay };
+# isatty() on /proc files (wireplumber's mountinfo, addgroup's status): never a terminal.
+dontaudit pc_containerd self:file ioctl;
 allow pc_containerd sdcard_type:dir { create_dir_perms watch watch_reads };
 allow pc_containerd sdcard_type:{ file lnk_file } create_file_perms;
 # Disks' mounts (PcDisks, pc_disks_media_file) reach the containers as external volumes too.
@@ -270,6 +276,9 @@ allow pc_containerd shell_exec:file rx_file_perms;
 allow pc_containerd shell:process transition;
 allow shell pc_containerd:fd use;
 allow shell pc_containerd:process sigchld;
+# As for su below: the shell keeps the terminal's rlimits and signal state, and no AT_SECURE is asked for (cycle 23).
+allow pc_containerd shell:process { rlimitinh siginh };
+dontaudit pc_containerd shell:process noatsecure;
 userdebug_or_eng(`
   allow pc_containerd su:process transition;
   allow su shell_exec:file entrypoint;
